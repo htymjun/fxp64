@@ -1,64 +1,72 @@
-# Tutorial: the diffusion equation in int64
+# Tutorial: the basics
 
 English | [日本語](README.ja.md)
 
-This tutorial solves the 1-D diffusion equation ∂q/∂t = ν ∂²q/∂x² (periodic boundaries) in int64 fixed point. The code is [heat.cu](heat.cu), and the difference scheme is
+This tutorial converts numbers to int64 fixed point, adds them, multiplies them and sums them. The code is [basics.cu](basics.cu).
 
-```
-f_{i+1/2} = c (q_{i+1} - q_i),  c = ν Δt / h²
-q_i <- q_i + f_{i+1/2} - f_{i-1/2}
-```
+## 1. Convert
 
-## 1. Choose the number of fraction bits
-
-A value v is held as the integer V = v · 2^F. With F = 48 the range is |v| < 2^15 and the step (LSB) is 2^-48 ≈ 3.6e-15. Overflow is not checked, so choose F such that |V| < 2^63 holds for every value, including intermediate sums.
+Fixed point stores a value v as the integer v · 2^F. Here F = 48.
 
 ```cpp
-h[i] = llrint(ldexp(v, F));      // value to integer
-v = ldexp((double)h[i], -F);     // integer to value
+i64 to_fixed(double v) { return llrint(ldexp(v, F)); }
+double to_value(i64 V) { return ldexp((double)V, -F); }
 ```
 
-## 2. Round the coefficient
+1.5 becomes 1.5 · 2^48 = 422212465065984. The smallest step is 2^-48 ≈ 3.6e-15, and the range is |v| < 2^15 = 32768. Overflow is not checked, so keep every value inside the range.
 
-The coefficient c is rounded to m 2^-e, a 31-bit integer m times a power of two.
+## 2. Add
+
+Add the integers. There is no rounding.
+
+```cpp
+a + b
+```
+
+## 3. Multiply two values
+
+The product of two integers has 2F = 96 fraction bits. Compute it in 128 bits, then shift right by F bits to return to F fraction bits. `rshift_rnd` shifts and rounds to nearest.
+
+```cpp
+(i64)rshift_rnd((i128)a * b, F)
+```
+
+## 4. Multiply by a coefficient
+
+`quant` turns a constant into a 31-bit integer m times 2^-e. Multiply by m, then shift by e.
 
 ```cpp
 long long m; int e;
-quant(0.2, m, e);                // 0.2 -> 1717986918 x 2^-33
+quant(0.1, m, e);                 // on the host
+(i64)rshift_rnd((i128)a * m, e)   // on the GPU
 ```
 
-This moves c slightly (by at most 2^-31 in relative terms). Use the rounded c when comparing with an exact solution.
+m has only 31 bits, so 0.1 becomes 0.0999999999767. The relative change is at most 2^-31. Where this matters, multiply by `to_fixed(0.1)` as in step 3.
 
-## 3. Subtract, multiply, and round once
+## 5. Sum in any order
 
-```cpp
-i64 flux(i64 a, i64 b, long long m, int e) { return (i64)rshift_rnd((i128)(b - a) * m, e); }
-```
+The program adds the same one million numbers forward, backward, and on the GPU, where the order of the threads is not fixed. The `double` sums differ in the last digits. The int64 sums are identical, because integer addition does not round.
 
-`b - a` is an integer subtraction, so it is exact. The product of a 64-bit value and the 31-bit m fits exactly in 128 bits. The only rounding is the final `rshift_rnd`.
+## Run it
 
-If the 128-bit product is too expensive, `mul6432` can be used instead (see the [function reference](../docs/reference.md)), but it rounds down.
-
-## 4. Check conservation
-
-The flux f through a face is rounded first, and then the same integer is added on one side and subtracted on the other. The rounding errors therefore always cancel in the total, and the sum of q does not change by a single bit. In floating point this does not hold in general, because every addition rounds.
-
-## 5. Run it
+Build as described in the [README](../README.md), then run:
 
 ```bash
-build/tutorial_heat
+build/tutorial_basics
 ```
 
 ```
-c = 1717986918 x 2^-33 = 0.19999999995343387
-amplitude after 10000 steps: 0.149876
-max error: 2.68e-14 (LSB = 3.55e-15)
-sum of q: unchanged, bit for bit
+1.5  -> 422212465065984
+0.25 -> 70368744177664
+1.5 + 0.25 = 1.75
+1.5 * 0.25 = 0.375
+0.1 -> 1717986918 x 2^-34 = 0.0999999999767169
+1.5 * 0.1  = 0.149999999965075
+double, forward   14.392726722864989
+double, backward  14.392726722865772
+int64,  forward   4051192419121482
+int64,  backward  4051192419121482
+int64,  GPU       4051192419121482
 ```
 
-`max error` is the difference from the exact solution of the difference scheme: the rounding accumulated over 10000 steps.
-
-## Things to try
-
-- Change F to 40. The error grows, but the sum still does not change.
-- Instead of `flux`, round `c (q_{i+1} - 2 q_i + q_{i-1})` at each point. The accuracy is about the same, but the sum is no longer conserved.
+The other functions are listed in the [function reference](../docs/reference.md).

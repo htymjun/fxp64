@@ -10,7 +10,7 @@ A value v is held as the integer V = v · 2^F. Integer additions, and sums with 
 |---|---|
 | `include/fxp64/` | The implementation. Include `fxp64.cuh`; only the form that uses the CNL type is separate, in `scaled_cnl.cuh` |
 | [docs/reference.md](docs/reference.md) | List of functions and their conditions |
-| [tutorial/](tutorial/README.md) | Learn the library by solving the 1-D diffusion equation |
+| [tutorial/](tutorial/README.md) | The very basics: convert, add, multiply, sum |
 | `tests/` | Tests against exact results from `__int128` |
 | `submodules/cnl/` | [CNL](https://github.com/johnmcfarlane/cnl) (git submodule), used only by `scaled_cnl.cuh` |
 

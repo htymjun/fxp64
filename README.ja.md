@@ -10,7 +10,7 @@ int64 の固定小数点の演算を集めた，CUDA C++ のヘッダだけの�
 |---|---|
 | `include/fxp64/` | 実装．`fxp64.cuh` を include する．CNL の型を使う形だけは `scaled_cnl.cuh` |
 | [docs/reference.md](docs/reference.ja.md) | 関数の一覧と条件 |
-| [tutorial/](tutorial/README.ja.md) | 1 次元の拡散方程式を解きながら使い方を学ぶ |
+| [tutorial/](tutorial/README.ja.md) | 初歩の使い方：変換，足し算，掛け算，総和 |
 | `tests/` | `__int128` の正解と比べる検査 |
 | `submodules/cnl/` | [CNL](https://github.com/johnmcfarlane/cnl)（git submodule）．`scaled_cnl.cuh` だけが使う |
 
