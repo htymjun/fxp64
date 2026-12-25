@@ -1,0 +1,3 @@
+[submodule "submodules/cnl"]
+	path = submodules/cnl
+	url = https://github.com/johnmcfarlane/cnl.git

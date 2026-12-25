@@ -1,0 +1,26 @@
+// int64 の絶対値の和を 128 bit で厳密に求める部品．足す順序によらず，結果の bit が決まる．
+//
+// ブロック浮動小数点の指数（bit 長の最大値）を決めるのに使う：bitlen128(和) が，その並びの部分和の上限になる
+#pragma once
+#include "fixed_point.cuh"
+
+// 前提：x は INT64_MIN でない
+__device__ __forceinline__ unsigned __int128 abs128(i64 x) { return (unsigned __int128)(x < 0 ? -x : x); }
+
+// warp の 32 レーンの和（全レーンが同じ値を受け取る）．32 レーンすべてが動いていること
+__device__ __forceinline__ unsigned __int128 warp_sum128(unsigned __int128 v) {
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) {
+    const unsigned long long lo = __shfl_xor_sync(0xffffffffu, (unsigned long long)v, o);
+    const unsigned long long hi = __shfl_xor_sync(0xffffffffu, (unsigned long long)(v >> 64), o);
+    v += ((unsigned __int128)hi << 64) | lo;
+  }
+  return v;
+}
+// (p[0]：下位，p[1]：上位) += v．上位と下位は別々に更新するので，読むのはすべての加算が終わったあとにする
+__device__ __forceinline__ void atomic_add128(unsigned long long* p, unsigned __int128 v) {
+  const unsigned long long lo = (unsigned long long)v, hi = (unsigned long long)(v >> 64);
+  const unsigned long long old = atomicAdd(p, lo);
+  const unsigned long long c = hi + (old + lo < old ? 1ull : 0ull);
+  if (c) atomicAdd(p + 1, c);
+}

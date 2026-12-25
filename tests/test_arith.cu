@@ -1,0 +1,122 @@
+// fxp64 の演算を，ホストの __int128 で求めた正解と比べる．計時はしない．失敗があれば 1 を返す．
+#include <climits>
+#include <cmath>
+#include <fxp64/fxp64.cuh>
+#include "test_util.cuh"
+
+constexpr int N = 1 << 20;
+struct Rshift128 { static __device__ Out f(const In& t) { return {rshift_rnd(t.x, t.s), 0}; } };
+struct Rshift64 { static __device__ Out f(const In& t) { return {rshift_rnd64(t.a, t.s), rshift_rne64(t.a, t.s)}; } };
+struct Shl { static __device__ Out f(const In& t) { return {shl64(t.a, t.s), 0}; } };
+struct BitLen { static __device__ Out f(const In& t) { return {bitlen128(t.x), 0}; } };
+struct Mul6432 { static __device__ Out f(const In& t) { return {mul6432(t.a, (unsigned)t.b), 0}; } };
+struct Div6 { static __device__ Out f(const In& t) { return {div6_rne(t.a), 0}; } };
+struct Q62Mul { static __device__ Out f(const In& t) { return {q62_mul(t.a, t.c), 0}; } };
+struct Q62Cmul {
+  static __device__ Out f(const In& t) { long long r, i; q62_cmul(t.a, t.b, t.c, t.d, r, i); return {r, i}; }
+};
+
+// make(t, i) で入力を作り，ok(t, o) で結果を確かめる
+template <class F, class MK, class OK> void test(const char* name, MK make, OK ok) {
+  std::vector<In> in(N);
+  for (int i = 0; i < N; ++i) { in[i] = In{}; make(in[i], i); }
+  const std::vector<Out> out = run<F>(in);
+  long bad = 0;
+  for (int i = 0; i < N; ++i) bad += !ok(in[i], out[i]);
+  report(name, N, bad);
+}
+static I absi(I x) { return x < 0 ? -x : x; }
+
+// ---------------------------------------------------------------- 128 bit の和：1 ブロック 128 スレッド（4 warp）
+__global__ void k_sum(const long long* x, unsigned long long* p, unsigned long long* lane) {
+  const int i = blockIdx.x * 128 + threadIdx.x;
+  const U w = warp_sum128(abs128(x[i]));
+  lane[2 * i] = (unsigned long long)w; lane[2 * i + 1] = (unsigned long long)(w >> 64);
+  atomic_add128(p, abs128(x[i]));
+}
+static void test_sum() {
+  const int n = 1 << 16;
+  std::vector<long long> x(n);
+  for (long long& v : x) v = (rnd() & 1) ? (long long)(rnd() >> 1) : -(long long)(rnd() >> 1);   // 桁上がりが起きる大きさ
+  long long* dx; unsigned long long *dp, *dl;
+  CHECK(cudaMalloc(&dx, n * 8)); CHECK(cudaMalloc(&dp, 16)); CHECK(cudaMalloc(&dl, n * 16));
+  CHECK(cudaMemset(dp, 0, 16));
+  CHECK(cudaMemcpy(dx, x.data(), n * 8, cudaMemcpyHostToDevice));
+  k_sum<<<n / 128, 128>>>(dx, dp, dl);
+  CHECK(cudaGetLastError());
+  unsigned long long p[2];
+  std::vector<unsigned long long> l(2 * n);
+  CHECK(cudaMemcpy(p, dp, 16, cudaMemcpyDeviceToHost));
+  CHECK(cudaMemcpy(l.data(), dl, n * 16, cudaMemcpyDeviceToHost));
+  CHECK(cudaFree(dx)); CHECK(cudaFree(dp)); CHECK(cudaFree(dl));
+  U total = 0;
+  long bad = 0;
+  for (int w = 0; w < n; w += 32) {
+    U s = 0;
+    for (int i = w; i < w + 32; ++i) s += (U)absi(x[i]);
+    for (int i = w; i < w + 32; ++i) bad += ((((U)l[2 * i + 1]) << 64) | l[2 * i]) != s;
+    total += s;
+  }
+  report("warp_sum128", n, bad);
+  report("atomic_add128", 1, ((((U)p[1]) << 64) | p[0]) != total);
+}
+
+// ---------------------------------------------------------------- 係数の丸め（ホスト）
+static void test_quant() {
+  long bad = 0, bad2 = 0;
+  const int n = 100000;
+  for (int i = 0; i < n; ++i) {
+    const double c = ldexp(1.0 + (rnd() >> 12) * 0x1p-52, rint_in(-60, 20));
+    long long m; int e;
+    quant(c, m, e);
+    bad += !(m >= (1LL << 30) && m < (1LL << 31) && fabs(ldexp((double)m, -e) - c) <= 0x1p-31 * c);
+    const int qb = rint_in(8, 31);
+    double step;
+    const double q = quant(c, qb, step);
+    const int j = kexp(q);
+    bad2 += !(fabs(q - c) <= 0.5 * step && ldexp((double)kval(q, j), -j) == q);
+  }
+  report("quant(m, e)", n, bad);
+  report("quant, kval", n, bad2);
+}
+
+int main() {
+  test<Rshift128>("rshift_rnd", [](In& t, int) { t.s = rint_in(-20, 120); t.x = rnd_i(t.s < 0 ? 100 : 125); },
+    [](const In& t, const Out& o) { return o.v == (t.s <= 0 ? t.x * ((I)1 << -t.s) : round_div(t.x, (I)1 << t.s, false)); });
+  // 半分ちょうどの入力が多く出るように，小さいシフトを混ぜる
+  test<Rshift64>("rshift_*64", [](In& t, int i) { t.s = (i & 1) ? rint_in(1, 4) : rint_in(-20, 61); t.a = (long long)rnd_i(t.s < 0 ? 42 : 62); },
+    [](const In& t, const Out& o) {
+      if (t.s <= 0) return o.v == (I)t.a * ((I)1 << -t.s) && o.w == o.v;
+      return o.v == round_div(t.a, (I)1 << t.s, false) && o.w == round_div(t.a, (I)1 << t.s, true);
+    });
+  test<Shl>("shl64", [](In& t, int) { t.s = rint_in(0, 63); t.a = (long long)rnd(); },
+    [](const In& t, const Out& o) { return o.v == (I)(long long)((unsigned long long)t.a << t.s); });
+  test<BitLen>("bitlen128", [](In& t, int i) { t.x = i < 127 ? ((I)1 << i) : i < 254 ? ((I)1 << (i - 127)) - 1 : absi(rnd_i(126)); },
+    [](const In& t, const Out& o) { int b = 0; for (I x = t.x; x; x >>= 1) ++b; return o.v == b; });
+  test<Mul6432>("mul6432", [](In& t, int i) {
+      t.a = (i & 1) ? (long long)rnd() : (long long)rnd_i(63); t.b = (long long)(rnd() >> 33);
+      if (i < 8) { t.a = (i & 1) ? LLONG_MIN : LLONG_MAX; t.b = (i & 2) ? 0x7FFFFFFF : (i & 4) ? 0 : 1; }   // 端の値
+    }, [](const In& t, const Out& o) { return o.v == floor_div((I)t.a * t.b, (I)1 << 32); });
+  test<Div6>("div6_rne", [](In& t, int i) { t.a = i < 4096 ? i - 2048 : (long long)rnd_i(62); },
+    [](const In& t, const Out& o) { return o.v == round_div(t.a, 6, true); });
+
+  // 回転因子は単位円の上の点．データの下位の語が -2^31 になる値を 1/4 混ぜる
+  auto data = [](int i) { long long v = (long long)rnd_i(62); if ((i & 3) == 0) v = (v & ~0xFFFFFFFFLL) | 0x80000000LL; return v; };
+  auto twiddle = [&](In& t, int i) {
+    do {
+      const long double th = 6.283185307179586476925286766559L * (i < 4 ? i * 0.25L : (rnd() >> 1) * 0x1p-63L);
+      t.a = llrintl(ldexpl(cosl(th), 62)); t.b = llrintl(ldexpl(sinl(th), 62));
+    } while (!q62_ok(t.b));
+    t.c = data(i); t.d = data(i >> 2);
+  };
+  // 上限は 2 倍して整数で比べる：|2 (r 2^62 - 厳密な積)| <= 3 2^62（実数），5 2^62（複素数）
+  auto near62 = [](I r, I exact, int twice) { return 2 * absi(r * ((I)1 << 62) - exact) <= (I)twice << 62; };
+  test<Q62Mul>("q62_mul", twiddle, [&](const In& t, const Out& o) { return near62(o.v, (I)t.a * t.c, 3); });
+  test<Q62Cmul>("q62_cmul", twiddle, [&](const In& t, const Out& o) {
+    return near62(o.v, (I)t.a * t.c - (I)t.b * t.d, 5) && near62(o.w, (I)t.a * t.d + (I)t.b * t.c, 5);
+  });
+  test_sum();
+  test_quant();
+  printf(g_fail ? "FAILED\n" : "all passed\n");
+  return g_fail;
+}
