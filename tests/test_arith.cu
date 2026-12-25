@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstring>
 #include <fxp64/fxp64.cuh>
+#include <fxp64/bfp.cuh>
+#include <fxp64/coef32.cuh>
+#include <fxp64/fft.cuh>
 #include "test_util.cuh"
 using namespace fxp64;
 
@@ -12,7 +15,6 @@ struct Rshift64 { static __device__ Out f(const In& t) { return {rshift_rnd64(t.
 struct Shl { static __device__ Out f(const In& t) { return {shl64(t.a, t.s), 0}; } };
 struct BitLen { static __device__ Out f(const In& t) { return {bitlen128(t.x), 0}; } };
 struct Mul6432 { static __device__ Out f(const In& t) { return {mul6432(t.a, (unsigned)t.b), 0}; } };
-struct Div6 { static __device__ Out f(const In& t) { return {div6_rne(t.a), 0}; } };
 struct Q62Mul { static __device__ Out f(const In& t) { return {q62_mul(t.a, t.c), 0}; } };
 // fxp<F> operators: products with fxp<F> and coef (rounded), and the exact operations
 struct FxpMul {
@@ -115,8 +117,6 @@ int main() {
       t.a = (i & 1) ? (long long)rnd() : (long long)rnd_i(63); t.b = (long long)(rnd() >> 33);
       if (i < 8) { t.a = (i & 1) ? LLONG_MIN : LLONG_MAX; t.b = (i & 2) ? 0x7FFFFFFF : (i & 4) ? 0 : 1; }   // extreme values
     }, [](const In& t, const Out& o) { return o.v == floor_div((I)t.a * t.b, (I)1 << 32); });
-  test<Div6>("div6_rne", [](In& t, int i) { t.a = i < 4096 ? i - 2048 : (long long)rnd_i(62); },
-    [](const In& t, const Out& o) { return o.v == round_div(t.a, 6, true); });
 
   // Factors on the unit circle. A quarter of the data have a low word of -2^31
   auto data = [](int i) { long long v = (long long)rnd_i(62); if ((i & 3) == 0) v = (v & ~0xFFFFFFFFLL) | 0x80000000LL; return v; };

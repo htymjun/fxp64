@@ -18,8 +18,15 @@ template <int F> struct fxp {
   static_assert(F >= 1 && F <= 62, "fxp<F>: 1 <= F <= 62");
   i64 v;   // the value times 2^F
 };
-// Coefficient m 2^-e, with m and e from quant (coef_quant.cuh)
+// Coefficient m 2^-e, with m and e from quant
 struct coef { long long m; int e; };
+// Rounds c to m 2^-e (m < 2^31) and returns the integer m and the exponent e (host)
+static inline void quant(double c, long long& m, int& e) {
+  int e2; frexp(c, &e2);
+  e = 31 - e2;
+  m = llrint(ldexp(c, e));
+  if (m >= (1LL << 31)) { m >>= 1; e -= 1; }
+}
 
 // Conversions, on the host and on the device. Both round to nearest, ties to even (on the host, in the default
 // rounding mode).
