@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-# Header-only library.  Only the tests are compiled, and only when this is the top-level project.
+# Header-only library.  Only the tests and the tutorial are compiled, and only when this is the top-level project.
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
   set(FXP64_TOP ON)
   if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
@@ -9,7 +9,7 @@ else()
   set(FXP64_TOP OFF)
 endif()
 project(fxp64 LANGUAGES CXX CUDA)
-option(FXP64_BUILD_TESTS "Build the unit tests" ${FXP64_TOP})
+option(FXP64_BUILD_TESTS "Build the unit tests and the tutorial" ${FXP64_TOP})
 
 # fxp64::fxp64  arithmetic only, no dependency
 add_library(fxp64 INTERFACE)
@@ -35,6 +35,9 @@ if(FXP64_BUILD_TESTS)
   add_executable(test_arith tests/test_arith.cu)
   target_link_libraries(test_arith PRIVATE fxp64::fxp64)
   add_test(NAME arith COMMAND test_arith)
+  add_executable(tutorial_heat tutorial/heat.cu)
+  target_link_libraries(tutorial_heat PRIVATE fxp64::fxp64)
+  add_test(NAME tutorial COMMAND tutorial_heat)
   if(TARGET fxp64_cnl)
     add_executable(test_cnl tests/test_cnl.cu)
     target_link_libraries(test_cnl PRIVATE fxp64::cnl)
