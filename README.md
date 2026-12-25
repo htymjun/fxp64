@@ -8,7 +8,7 @@ A value v is held as the integer V = v · 2^F. Integer additions, and sums with 
 
 | Path | Contents |
 |---|---|
-| `include/fxp64/` | The implementation. Include `fxp64.cuh` |
+| `include/fxp64/` | The implementation. Include `fxp64.cuh`; `fft.cuh`, `bfp.cuh` and `coef32.cuh` separately when needed |
 | [docs/reference.md](docs/reference.md) | List of functions and their conditions |
 | [tutorial/](tutorial/README.md) | The very basics: convert, add, multiply, sum |
 | `tests/` | Tests against exact results from `__int128` |
@@ -23,6 +23,8 @@ The library needs only CUDA (C++17). It has no other dependency.
 add_subdirectory(submodules/fxp64)
 target_link_libraries(app PRIVATE fxp64::fxp64)
 ```
+
+Every name of the library is in the namespace `fxp64`. Operators and `to_dble` are found without the prefix (argument-dependent lookup); write `fxp64::fxp<F>`, `fxp64::quant` and so on, or `using namespace fxp64;` in a `.cu` file.
 
 ## Running the tests and the tutorial
 
@@ -47,6 +49,6 @@ ctest --test-dir build --output-on-failure
 | Exponent | a run-time member `scale`: value = rep · 10^scale | a template argument F: value = v · 2^-F |
 | Exponent of a product | the sum of the operands' scales | F, unchanged |
 | Product | in the same integer type, without rounding; can overflow | in 128 bits, rounded once back to F |
-| Rounding (rescaling, division) | toward zero | to nearest, ties toward +∞ (`rshift_rne64` and `div6_rne` round ties to even) |
+| Rounding (rescaling, division) | toward zero | to nearest, ties toward +∞ (`rshift_rne64` rounds ties to even) |
 
 In a time-stepping loop, each cuDF product adds up the fraction digits of its operands, so the integer overflows within a few steps unless the value is rescaled, and each rescaling truncates toward zero, a bias with the same sign at every step. fxp64 keeps F fixed and rounds to nearest. The cuDF column is based on `cpp/include/cudf/fixed_point/fixed_point.hpp` (branch-25.02).

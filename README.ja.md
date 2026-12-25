@@ -8,7 +8,7 @@ int64 の固定小数点の演算を集めた，CUDA C++ のヘッダだけの�
 
 | パス | 内容 |
 |---|---|
-| `include/fxp64/` | 実装．`fxp64.cuh` を include する |
+| `include/fxp64/` | 実装．`fxp64.cuh` を include する．`fft.cuh`，`bfp.cuh`，`coef32.cuh` は必要なときに別に include する |
 | [docs/reference.md](docs/reference.ja.md) | 関数の一覧と条件 |
 | [tutorial/](tutorial/README.ja.md) | 初歩の使い方：変換，足し算，掛け算，総和 |
 | `tests/` | `__int128` の正解と比べる検査 |
@@ -23,6 +23,8 @@ int64 の固定小数点の演算を集めた，CUDA C++ のヘッダだけの�
 add_subdirectory(submodules/fxp64)
 target_link_libraries(app PRIVATE fxp64::fxp64)
 ```
+
+ライブラリの名前はすべて名前空間 `fxp64` にある．演算子と `to_dble` は接頭辞なしで見つかる（実引数依存の名前探索）．ほかは `fxp64::fxp<F>`，`fxp64::quant` のように書くか，`.cu` ファイルで `using namespace fxp64;` とする．
 
 ## 検査とチュートリアルの実行
 
@@ -47,6 +49,6 @@ ctest --test-dir build --output-on-failure
 | 指数 | 実行時のメンバ `scale`：値 = rep · 10^scale | テンプレート引数 F：値 = v · 2^-F |
 | 積の指数 | 2 つの scale の和 | F のまま |
 | 積 | 同じ幅の整数で計算し，丸めない．あふれうる | 128 bit で計算し，1 回だけ丸めて F に戻す |
-| 丸め（scale の変更，割り算） | 0 の方向へ切り捨て | 最近接，半分は +∞ の方向（`rshift_rne64` と `div6_rne` は半分を偶数へ） |
+| 丸め（scale の変更，割り算） | 0 の方向へ切り捨て | 最近接，半分は +∞ の方向（`rshift_rne64` は半分を偶数へ） |
 
 時間発展のループでは，cuDF の積は 2 つの値の小数部の桁数を足し合わせるので，scale を戻さなければ数ステップで整数があふれる．戻すたびに 0 の方向へ切り捨てるので，毎ステップ同じ符号の偏りが入る．fxp64 は F を固定し，最近接に丸める．cuDF の欄は `cpp/include/cudf/fixed_point/fixed_point.hpp`（branch-25.02）による．
