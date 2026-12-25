@@ -1,27 +1,29 @@
 # fxp64
 
-int64 の固定小数点の演算を集めた，CUDA C++ のヘッダだけのライブラリである．
+English | [日本語](README.ja.md)
 
-値 v を整数 V = v · 2^F で持つ．整数の足し算と，整数の係数の積和は，あふれないかぎり厳密で，丸めは決まった位置（シフトと上位の積）でだけ起きる．したがって，結果は和の順序やスレッドの実行順によらず，bit まで決まる．あふれの検査はしない．
+A header-only CUDA C++ library for int64 fixed-point arithmetic.
 
-| パス | 内容 |
+A value v is held as the integer V = v · 2^F. Integer additions, and sums with integer coefficients, are exact as long as they do not overflow; rounding happens only at fixed places (shifts and high-word products). The result is therefore the same, bit for bit, whatever the order of the sums or of the threads. Overflow is not checked.
+
+| Path | Contents |
 |---|---|
-| `include/fxp64/` | 実装．`fxp64.cuh` を include する．CNL の型を使う形だけは `scaled_cnl.cuh` |
-| [docs/reference.md](docs/reference.md) | 関数の一覧と条件 |
-| [tutorial/](tutorial/README.md) | 1 次元の拡散方程式を解きながら使い方を学ぶ |
-| `tests/` | `__int128` の正解と比べる検査 |
-| `submodules/cnl/` | [CNL](https://github.com/johnmcfarlane/cnl)（git submodule）．`scaled_cnl.cuh` だけが使う |
+| `include/fxp64/` | The implementation. Include `fxp64.cuh`; only the form that uses the CNL type is separate, in `scaled_cnl.cuh` |
+| [docs/reference.md](docs/reference.md) | List of functions and their conditions |
+| [tutorial/](tutorial/README.md) | Learn the library by solving the 1-D diffusion equation |
+| `tests/` | Tests against exact results from `__int128` |
+| `submodules/cnl/` | [CNL](https://github.com/johnmcfarlane/cnl) (git submodule), used only by `scaled_cnl.cuh` |
 
-## 使い方
+## Usage
 
 ```cmake
 add_subdirectory(submodules/fxp64)
-target_link_libraries(app PRIVATE fxp64::fxp64)   # scaled_cnl.cuh も使うなら fxp64::cnl（C++20）
+target_link_libraries(app PRIVATE fxp64::fxp64)   # fxp64::cnl to use scaled_cnl.cuh as well (C++20)
 ```
 
-## 検査とチュートリアルの実行
+## Running the tests and the tutorial
 
-CUDA 12.9 以上，cmake 3.24 以上と GPU が要る．
+CUDA 12.9 or later, cmake 3.24 or later and a GPU are required.
 
 ```bash
 git submodule update --init

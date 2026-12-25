@@ -1,47 +1,49 @@
-# チュートリアル：拡散方程式を int64 で解く
+# Tutorial: the diffusion equation in int64
 
-1 次元の拡散方程式 ∂q/∂t = ν ∂²q/∂x²（周期境界）を，int64 の固定小数点で解く．コードは [heat.cu](heat.cu) で，次の形の差分式を使う．
+English | [日本語](README.ja.md)
+
+This tutorial solves the 1-D diffusion equation ∂q/∂t = ν ∂²q/∂x² (periodic boundaries) in int64 fixed point. The code is [heat.cu](heat.cu), and the difference scheme is
 
 ```
-f_{i+1/2} = c (q_{i+1} - q_i)，  c = ν Δt / h²
+f_{i+1/2} = c (q_{i+1} - q_i),  c = ν Δt / h²
 q_i <- q_i + f_{i+1/2} - f_{i-1/2}
 ```
 
-## 1. 小数部の bit 数を決める
+## 1. Choose the number of fraction bits
 
-値 v を整数 V = v · 2^F で持つ．F = 48 なら，表せる範囲は |v| < 2^15，刻み（LSB）は 2^-48 ≈ 3.6e-15 である．あふれは検査されないので，途中の和も含めて |V| < 2^63 に収まる F を選ぶ．
+A value v is held as the integer V = v · 2^F. With F = 48 the range is |v| < 2^15 and the step (LSB) is 2^-48 ≈ 3.6e-15. Overflow is not checked, so choose F such that |V| < 2^63 holds for every value, including intermediate sums.
 
 ```cpp
-h[i] = llrint(ldexp(v, F));      // 値から整数へ
-v = ldexp((double)h[i], -F);     // 整数から値へ
+h[i] = llrint(ldexp(v, F));      // value to integer
+v = ldexp((double)h[i], -F);     // integer to value
 ```
 
-## 2. 係数を丸める
+## 2. Round the coefficient
 
-係数 c は，31 bit の整数 m と 2 の冪の積 m 2^-e に丸める．
+The coefficient c is rounded to m 2^-e, a 31-bit integer m times a power of two.
 
 ```cpp
 long long m; int e;
 quant(0.2, m, e);                // 0.2 -> 1717986918 x 2^-33
 ```
 
-c はわずかに動く（相対で 2^-31 以下）．厳密解と比べるときは，丸めたあとの c を使う．
+This moves c slightly (by at most 2^-31 in relative terms). Use the rounded c when comparing with an exact solution.
 
-## 3. 差を取り，係数を掛けて，1 回だけ丸める
+## 3. Subtract, multiply, and round once
 
 ```cpp
 i64 flux(i64 a, i64 b, long long m, int e) { return (i64)rshift_rnd((i128)(b - a) * m, e); }
 ```
 
-`b - a` は整数の引き算なので厳密である．64 bit の値と 31 bit の m の積は 128 bit で厳密に持てる．丸めは最後の `rshift_rnd` でだけ起きる．
+`b - a` is an integer subtraction, so it is exact. The product of a 64-bit value and the 31-bit m fits exactly in 128 bits. The only rounding is the final `rshift_rnd`.
 
-128 bit の積が重いときは，`mul6432` が使える（[関数の一覧](../docs/reference.md)）．ただし丸めは切り捨てになる．
+If the 128-bit product is too expensive, `mul6432` can be used instead (see the [function reference](../docs/reference.md)), but it rounds down.
 
-## 4. 保存を確かめる
+## 4. Check conservation
 
-面を通る量 f を丸めてから，両側の点で同じ整数を足し引きする．丸めの誤差があっても，全体の和では必ず打ち消し合うので，q の総和は 1 bit も変わらない．浮動小数点では，足すたびに丸めるので，一般にこうはならない．
+The flux f through a face is rounded first, and then the same integer is added on one side and subtracted on the other. The rounding errors therefore always cancel in the total, and the sum of q does not change by a single bit. In floating point this does not hold in general, because every addition rounds.
 
-## 5. 実行する
+## 5. Run it
 
 ```bash
 build/tutorial_heat
@@ -54,9 +56,9 @@ max error: 2.68e-14 (LSB = 3.55e-15)
 sum of q: unchanged, bit for bit
 ```
 
-`max error` は差分式の厳密解との差で，10000 ステップ分の丸めが積もったものである．
+`max error` is the difference from the exact solution of the difference scheme: the rounding accumulated over 10000 steps.
 
-## 試してみる
+## Things to try
 
-- F を 40 に変える．誤差は大きくなるが，総和は変わらない．
-- `flux` を使わず，`c (q_{i+1} - 2 q_i + q_{i-1})` を点ごとに丸める．精度は同じくらいだが，総和は保存しなくなる．
+- Change F to 40. The error grows, but the sum still does not change.
+- Instead of `flux`, round `c (q_{i+1} - 2 q_i + q_{i-1})` at each point. The accuracy is about the same, but the sum is no longer conserved.
