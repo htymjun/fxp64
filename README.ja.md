@@ -24,6 +24,8 @@ add_subdirectory(submodules/fxp64)
 target_link_libraries(app PRIVATE fxp64::fxp64)
 ```
 
+ライブラリの名前はすべて名前空間 `fxp64` にある．演算子と `to_dble` は接頭辞なしで見つかる（実引数依存の名前探索）．ほかは `fxp64::fxp<F>`，`fxp64::quant` のように書くか，`.cu` ファイルで `using namespace fxp64;` とする．
+
 ## 検査とチュートリアルの実行
 
 CUDA 12.9 以上，cmake 3.24 以上と GPU が要る．

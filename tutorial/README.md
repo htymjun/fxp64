@@ -9,11 +9,14 @@ This tutorial converts numbers to int64 fixed point, adds them, multiplies them 
 Fixed point stores a value v as the integer v · 2^F. Here F = 48. `fxp<F>` holds that integer in its member `v`; F is part of the type, so the program cannot mix values with different F.
 
 ```cpp
+using namespace fxp64;   // every name of the library is in fxp64
 constexpr int F = 48;
 typedef fxp<F> X;
-X to_fixed(double v) { return {llrint(ldexp(v, F))}; }   // v 2^F, rounded to the nearest integer
-double to_value(X x) { return ldexp((double)x.v, -F); }
+const X a = to_fxp<F>(1.5);    // v 2^F, rounded to the nearest integer (ties to even)
+double v = to_dble(a);       // back to a double
 ```
+
+`to_dble` is exact as long as |`a.v`| < 2^53; beyond that it rounds to the 53 bits of a `double`. Both functions work on the host and on the GPU.
 
 1.5 becomes 1.5 · 2^48 = 422212465065984. The smallest step is 2^-48 ≈ 3.6e-15, and the range is |v| < 2^15 = 32768. Overflow is not checked, so keep every value inside the range.
 
@@ -43,7 +46,7 @@ quant(0.1, c.m, c.e);   // on the host
 a * c                   // on the GPU
 ```
 
-m has only 31 bits, so 0.1 becomes 0.0999999999767. The relative change is at most 2^-31. Where this matters, multiply by `to_fixed(0.1)` as in step 3.
+m has only 31 bits, so 0.1 becomes 0.0999999999767. The relative change is at most 2^-31. Where this matters, multiply by `to_fxp<F>(0.1)` as in step 3.
 
 ## 5. Sum in any order
 

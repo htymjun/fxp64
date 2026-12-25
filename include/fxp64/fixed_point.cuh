@@ -6,6 +6,7 @@
 #pragma once
 #include <cuda_runtime.h>
 
+namespace fxp64 {
 typedef long long i64;
 typedef __int128 i128;
 
@@ -55,3 +56,5 @@ __device__ __forceinline__ long long div6_rne(long long s) {
   if (rm == 0 && (qd & 1)) qd -= 1;
   return qd;
 }
+
+}  // namespace fxp64

@@ -1,8 +1,10 @@
 // Compares the arithmetic of fxp64 with exact results from __int128 on the host. Returns 1 on any failure.
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <fxp64/fxp64.cuh>
 #include "test_util.cuh"
+using namespace fxp64;
 
 constexpr int N = 1 << 20;
 struct Rshift128 { static __device__ Out f(const In& t) { return {rshift_rnd(t.x, t.s), 0}; } };
@@ -19,6 +21,14 @@ struct FxpMul {
 struct FxpMul20 { static __device__ Out f(const In& t) { return {(fxp<20>{t.a} * fxp<20>{t.c}).v, 0}; } };
 struct FxpLin {
   static __device__ Out f(const In& t) { const fxp<48> a{t.a}, b{t.c}; return {(3 * a - b * 5 + (-a)).v, (-(a + b)).v}; }
+};
+// Conversions: to_fxp of the double whose bits are in a, and the bits of to_dble of c
+static long long dbits(double d) { long long b; memcpy(&b, &d, 8); return b; }
+static double bitsd(long long b) { double d; memcpy(&d, &b, 8); return d; }
+struct FxpConv {
+  static __device__ Out f(const In& t) {
+    return {to_fxp<48>(__longlong_as_double(t.a)).v, __double_as_longlong(to_dble(fxp<48>{t.c}))};
+  }
 };
 struct Q62Cmul {
   static __device__ Out f(const In& t) { long long r, i; q62_cmul(t.a, t.b, t.c, t.d, r, i); return {r, i}; }
@@ -138,6 +148,26 @@ int main() {
     [](const In& t, const Out& o) { return o.v == round_div((I)t.a * t.c, (I)1 << 20, false); });
   test<FxpLin>("fxp<48> + - k", [](In& t, int) { t.a = (long long)rnd_i(55); t.c = (long long)rnd_i(55); },
     [](const In& t, const Out& o) { return o.v == 2 * (I)t.a - 5 * (I)t.c && o.w == -((I)t.a + t.c); });
+  // to_fxp: |d| < 2^14, with exact ties (odd multiples of 2^-49) in a quarter of the cases. to_dble: |c| < 2^63,
+  // with exact ties at 53 bits (an odd number of 54 bits times 2^s) in a quarter of the cases
+  test<FxpConv>("fxp<48> conv", [](In& t, int i) {
+      double d = ldexp(1.0 + (rnd() >> 12) * 0x1p-52, rint_in(-60, 13));
+      if ((i & 3) == 1) d = ldexp((double)(rnd_i(52) | 1), -49);
+      t.a = dbits((rnd() & 1) ? -d : d);
+      t.c = (long long)rnd_i(63);
+      if ((i & 3) == 2) { const I m = ((I)1 << 53) | (I)(rnd() >> 11) | 1; t.c = (long long)(m << rint_in(0, 9)); if (rnd() & 1) t.c = -t.c; }
+    }, [](const In& t, const Out& o) {
+      // to_fxp: d = M 2^k with an integer M, so d 2^48 = M 2^(k+48)
+      const double d = bitsd(t.a);
+      int e2; const double fr = frexp(d, &e2);
+      const I M = (I)llrint(ldexp(fr, 53)); const int k = e2 - 53 + 48;
+      const I want = k >= 0 ? M * ((I)1 << k) : round_div(M, (I)1 << -k, true);
+      // to_dble: c rounded to 53 bits, then scaled by 2^-48
+      int b = 0; for (I x = absi(t.c); x; x >>= 1) ++b;
+      const int s = b > 53 ? b - 53 : 0;
+      const double wantd = ldexp(ldexp((double)(long long)round_div(t.c, (I)1 << s, true), s), -48);
+      return o.v == want && to_fxp<48>(d).v == want && o.w == dbits(wantd) && to_dble(fxp<48>{t.c}) == wantd;
+    });
   printf(g_fail ? "FAILED\n" : "all passed\n");
   return g_fail;
 }

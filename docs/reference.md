@@ -2,7 +2,7 @@
 
 English | [日本語](reference.ja.md)
 
-A value v is held as the integer V = v · 2^F, where F is the number of fraction bits. One LSB is the integer 1, that is, 2^-F in value. No function checks for overflow.
+A value v is held as the integer V = v · 2^F, where F is the number of fraction bits. One LSB is the integer 1, that is, 2^-F in value. No function checks for overflow. Every name is in the namespace `fxp64`.
 
 ## Arithmetic (`fxp64.cuh`)
 
@@ -27,6 +27,8 @@ There are two forms of `quant`. `quant(c, m, e)` rounds c to m 2^-e, where m is 
 
 | Expression | Computes | Rounding |
 |---|---|---|
+| `to_fxp<F>(v)` (v: `double`) | v 2^F rounded to an integer, \|v\| < 2^(63-F) | nearest, ties to even (host and device) |
+| `to_dble(a)` | a.v 2^-F as a `double` | exact if \|a.v\| < 2^53, otherwise nearest, ties to even (host and device) |
 | `a + b`, `a - b`, `-a` | sum, difference, negation | exact (also on the host) |
 | `k * a`, `a * k` (k: integer) | product with an integer | exact (also on the host) |
 | `a * b` | `rshift_rnd((i128)a.v * b.v, F)` | to nearest, ties toward +∞ |

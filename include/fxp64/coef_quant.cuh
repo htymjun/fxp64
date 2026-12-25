@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+namespace fxp64 {
 // Rounds c to m 2^-e (m < 2^31) and returns the integer m and the exponent e
 static inline void quant(double c, long long& m, int& e) {
   int e2; frexp(c, &e2);
@@ -35,3 +36,5 @@ static inline unsigned kval(double c, int j) {
   }
   return (unsigned)k;
 }
+
+}  // namespace fxp64

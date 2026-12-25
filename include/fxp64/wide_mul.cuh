@@ -9,6 +9,7 @@
 #pragma once
 #include <cuda_runtime.h>
 
+namespace fxp64 {
 // a b + c (signed 32 x 32 -> 64 bit multiply-add, IMAD.WIDE)
 __device__ __forceinline__ long long mad_wide(int a, int b, long long c) {
   long long r;
@@ -41,3 +42,5 @@ __device__ __forceinline__ void q62_cmul(long long wr, long long wi, long long x
 }
 // Host check for a table of factors: if false, w cannot be the imaginary part of the factor in q62_cmul
 static inline bool q62_ok(long long w) { return (unsigned)w != 0x80000000u; }
+
+}  // namespace fxp64
