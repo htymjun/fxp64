@@ -21,13 +21,15 @@ A value v is held as the integer V = v · 2^F, where F is the number of fraction
 
 There are two forms of `quant`. `quant(c, m, e)` rounds c to m 2^-e, where m is a 31-bit integer. `quant(x, qb, step)` returns x rounded to a significand of at most qb bits and stores the rounding step in `step`. From such a value, `j = kexp(c)` and `k = kval(c, j)` give the coefficient k = c 2^j of `mul6432`.
 
-## Exponent in the type (`scaled_cnl.cuh`)
+## Fraction bits in the type (`fxp.cuh`, included by `fxp64.cuh`)
 
-This form uses CNL's `scaled_integer`. The value is rep 2^E, with E fixed at compile time. Link the CMake target `fxp64::cnl`, which adds C++20 and `--expt-relaxed-constexpr`.
+`fxp<F>` holds the integer `v` = v · 2^F (1 ≤ F ≤ 62). F is a template argument, so the shift after a product is a constant and values with different F cannot be mixed. In every kernel compared, the operators compiled to the same SASS as the functions above written out by hand (nvcc 12.9, sm_89 to sm_120). To choose F at run time, instantiate the code for each F and select one with a `switch`.
 
-| Name | Meaning |
-|---|---|
-| `fx::s64<E>` | the one-word type; `+`, `-` and products with small integers are CNL's operators |
-| `fx::wrap<E>(r)`, `fx::rep(x)` | from an integer to the type, and back |
-| `fx::mulhi(a, b)` | a b 2^-64, rounded down; the exponent becomes Ea + Eb + 64 |
-| `fx::round_shr<S>(x)` | right shift by S bits to nearest (ties toward +∞, S ≥ 1); the exponent becomes E + S |
+| Expression | Computes | Rounding |
+|---|---|---|
+| `a + b`, `a - b`, `-a` | sum, difference, negation | exact (also on the host) |
+| `k * a`, `a * k` (k: integer) | product with an integer | exact (also on the host) |
+| `a * b` | `rshift_rnd((i128)a.v * b.v, F)` | to nearest, ties toward +∞ |
+| `a * c`, `c * a` (c: `coef{m, e}`, from `quant`) | `rshift_rnd((i128)a.v * m, e)` | same |
+
+Each product rounds once, so `a * b * c` rounds twice and its bits depend on the order of the factors.

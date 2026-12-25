@@ -12,6 +12,14 @@ struct BitLen { static __device__ Out f(const In& t) { return {bitlen128(t.x), 0
 struct Mul6432 { static __device__ Out f(const In& t) { return {mul6432(t.a, (unsigned)t.b), 0}; } };
 struct Div6 { static __device__ Out f(const In& t) { return {div6_rne(t.a), 0}; } };
 struct Q62Mul { static __device__ Out f(const In& t) { return {q62_mul(t.a, t.c), 0}; } };
+// fxp<F> operators: products with fxp<F> and coef (rounded), and the exact operations
+struct FxpMul {
+  static __device__ Out f(const In& t) { const fxp<48> a{t.a}, b{t.c}; return {(a * b).v, (coef{t.b, t.s} * a).v}; }
+};
+struct FxpMul20 { static __device__ Out f(const In& t) { return {(fxp<20>{t.a} * fxp<20>{t.c}).v, 0}; } };
+struct FxpLin {
+  static __device__ Out f(const In& t) { const fxp<48> a{t.a}, b{t.c}; return {(3 * a - b * 5 + (-a)).v, (-(a + b)).v}; }
+};
 struct Q62Cmul {
   static __device__ Out f(const In& t) { long long r, i; q62_cmul(t.a, t.b, t.c, t.d, r, i); return {r, i}; }
 };
@@ -117,6 +125,19 @@ int main() {
   });
   test_sum();
   test_quant();
+  // |a|, |c| < 2^55 and e >= 24 keep the results within int64. Exact ties are made on purpose: for a b, two odd numbers
+  // times 2^24 and 2^23 (the product is an odd multiple of 2^47); for the coefficient, a small a with e of 1 to 4
+  test<FxpMul>("fxp<48> *", [](In& t, int i) {
+      t.a = (long long)rnd_i(55); t.c = (long long)rnd_i(55); t.b = (long long)(rnd() >> 33); t.s = rint_in(24, 62);
+      if ((i & 3) == 1) { t.a = (long long)((rnd_i(30) | 1) * ((I)1 << 24)); t.c = (long long)((rnd_i(30) | 1) * ((I)1 << 23)); }
+      if ((i & 3) == 2) { t.a = (long long)rnd_i(30); t.s = rint_in(1, 4); }
+    }, [](const In& t, const Out& o) {
+      return o.v == round_div((I)t.a * t.c, (I)1 << 48, false) && o.w == round_div((I)t.a * t.b, (I)1 << t.s, false);
+    });
+  test<FxpMul20>("fxp<20> *", [](In& t, int) { t.a = (long long)rnd_i(40); t.c = (long long)rnd_i(40); },
+    [](const In& t, const Out& o) { return o.v == round_div((I)t.a * t.c, (I)1 << 20, false); });
+  test<FxpLin>("fxp<48> + - k", [](In& t, int) { t.a = (long long)rnd_i(55); t.c = (long long)rnd_i(55); },
+    [](const In& t, const Out& o) { return o.v == 2 * (I)t.a - 5 * (I)t.c && o.w == -((I)t.a + t.c); });
   printf(g_fail ? "FAILED\n" : "all passed\n");
   return g_fail;
 }

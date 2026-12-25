@@ -2,22 +2,24 @@
 
 English | [日本語](README.ja.md)
 
-This tutorial converts numbers to int64 fixed point, adds them, multiplies them and sums them. The code is [basics.cu](basics.cu).
+This tutorial converts numbers to int64 fixed point, adds them, multiplies them and sums them, with the type `fxp<F>`. The code is [basics.cu](basics.cu).
 
 ## 1. Convert
 
-Fixed point stores a value v as the integer v · 2^F. Here F = 48.
+Fixed point stores a value v as the integer v · 2^F. Here F = 48. `fxp<F>` holds that integer in its member `v`; F is part of the type, so the program cannot mix values with different F.
 
 ```cpp
-i64 to_fixed(double v) { return llrint(ldexp(v, F)); }
-double to_value(i64 V) { return ldexp((double)V, -F); }
+constexpr int F = 48;
+typedef fxp<F> X;
+X to_fixed(double v) { return {llrint(ldexp(v, F))}; }   // v 2^F, rounded to the nearest integer
+double to_value(X x) { return ldexp((double)x.v, -F); }
 ```
 
 1.5 becomes 1.5 · 2^48 = 422212465065984. The smallest step is 2^-48 ≈ 3.6e-15, and the range is |v| < 2^15 = 32768. Overflow is not checked, so keep every value inside the range.
 
 ## 2. Add
 
-Add the integers. There is no rounding.
+`+` adds the integers. There is no rounding.
 
 ```cpp
 a + b
@@ -25,27 +27,27 @@ a + b
 
 ## 3. Multiply two values
 
-The product of two integers has 2F = 96 fraction bits. Compute it in 128 bits, then shift right by F bits to return to F fraction bits. `rshift_rnd` shifts and rounds to nearest.
-
 ```cpp
-(i64)rshift_rnd((i128)a * b, F)
+a * b
 ```
+
+The product of the two integers has 2F = 96 fraction bits. The operator computes it in 128 bits, then shifts it right by F bits to return to F fraction bits, rounding to nearest. This is the only rounding. Written out, it is `(i64)rshift_rnd((i128)a.v * b.v, F)`, and in every kernel compared it compiled to the same instructions.
 
 ## 4. Multiply by a coefficient
 
-`quant` turns a constant into a 31-bit integer m times 2^-e. Multiply by m, then shift by e.
+`quant` turns a constant into a 31-bit integer m times 2^-e, held in a `coef`. The product multiplies by m, then shifts by e with rounding.
 
 ```cpp
-long long m; int e;
-quant(0.1, m, e);                 // on the host
-(i64)rshift_rnd((i128)a * m, e)   // on the GPU
+coef c;
+quant(0.1, c.m, c.e);   // on the host
+a * c                   // on the GPU
 ```
 
 m has only 31 bits, so 0.1 becomes 0.0999999999767. The relative change is at most 2^-31. Where this matters, multiply by `to_fixed(0.1)` as in step 3.
 
 ## 5. Sum in any order
 
-The program adds the same one million numbers forward, backward, and on the GPU, where the order of the threads is not fixed. The `double` sums differ in the last digits. The int64 sums are identical, because integer addition does not round.
+The program adds the same one million numbers forward, backward, and on the GPU, where the order of the threads is not fixed. The `double` sums differ in the last digits. The fixed-point sums are identical, because integer addition does not round. `atomicAdd` takes integers, so the GPU adds the member `v`.
 
 ## Run it
 

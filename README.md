@@ -8,26 +8,25 @@ A value v is held as the integer V = v · 2^F. Integer additions, and sums with 
 
 | Path | Contents |
 |---|---|
-| `include/fxp64/` | The implementation. Include `fxp64.cuh`; only the form that uses the CNL type is separate, in `scaled_cnl.cuh` |
+| `include/fxp64/` | The implementation. Include `fxp64.cuh` |
 | [docs/reference.md](docs/reference.md) | List of functions and their conditions |
 | [tutorial/](tutorial/README.md) | The very basics: convert, add, multiply, sum |
 | `tests/` | Tests against exact results from `__int128` |
-| `submodules/cnl/` | [CNL](https://github.com/johnmcfarlane/cnl) (git submodule), used only by `scaled_cnl.cuh` |
+
+## Dependencies
+
+The library needs only CUDA (C++17). It has no other dependency.
 
 ## Usage
 
 ```cmake
 add_subdirectory(submodules/fxp64)
-target_link_libraries(app PRIVATE fxp64::fxp64)   # fxp64::cnl to use scaled_cnl.cuh as well (C++20)
+target_link_libraries(app PRIVATE fxp64::fxp64)
 ```
 
 ## Running the tests and the tutorial
 
 CUDA 12.9 or later, cmake 3.24 or later and a GPU are required.
-
-```bash
-git submodule update --init
-```
 
 ```bash
 cmake -B build -DCMAKE_CUDA_ARCHITECTURES=89 && cmake --build build -j
@@ -36,3 +35,18 @@ cmake -B build -DCMAKE_CUDA_ARCHITECTURES=89 && cmake --build build -j
 ```bash
 ctest --test-dir build --output-on-failure
 ```
+
+## Comparison with cuDF
+
+[RAPIDS cuDF](https://github.com/rapidsai/cudf) also has an integer fixed-point type for device code, `numeric::fixed_point` (`decimal32`, `decimal64`, `decimal128`). Both store an integer, so additions are exact and do not depend on the order, and neither checks overflow in release builds. They differ in what the exponent is and in how products round.
+
+| | cuDF `fixed_point` | fxp64 `fxp<F>` |
+|---|---|---|
+| Purpose | decimal columns of data frames (SQL `DECIMAL`) | numerical kernels whose results must be the same bit for bit |
+| Base | 10 (2 is also available) | 2 |
+| Exponent | a run-time member `scale`: value = rep · 10^scale | a template argument F: value = v · 2^-F |
+| Exponent of a product | the sum of the operands' scales | F, unchanged |
+| Product | in the same integer type, without rounding; can overflow | in 128 bits, rounded once back to F |
+| Rounding (rescaling, division) | toward zero | to nearest, ties toward +∞ (`rshift_rne64` and `div6_rne` round ties to even) |
+
+In a time-stepping loop, each cuDF product adds up the fraction digits of its operands, so the integer overflows within a few steps unless the value is rescaled, and each rescaling truncates toward zero, a bias with the same sign at every step. fxp64 keeps F fixed and rounds to nearest. The cuDF column is based on `cpp/include/cudf/fixed_point/fixed_point.hpp` (branch-25.02).
