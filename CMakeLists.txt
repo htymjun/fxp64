@@ -42,5 +42,8 @@ if(FXP64_BUILD_TESTS)
     add_executable(test_cnl tests/test_cnl.cu)
     target_link_libraries(test_cnl PRIVATE fxp64::cnl)
     add_test(NAME cnl COMMAND test_cnl)
+    set_tests_properties(cnl PROPERTIES RESOURCE_LOCK gpu)
   endif()
+  # One GPU process at a time, also under ctest -j: starting several at once can fail with "out of memory"
+  set_tests_properties(arith tutorial PROPERTIES RESOURCE_LOCK gpu)
 endif()
