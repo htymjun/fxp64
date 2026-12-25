@@ -81,6 +81,63 @@ static void test_sum() {
   report("atomic_add128", 1, ((((U)p[1]) << 64) | p[0]) != total);
 }
 
+// ---------------------------------------------------------------- acc<48>: sums of up to K products and one fxp
+// Case i has n[i] terms. A term with sg = 1 is subtracted (fms), and so is c if sg of the case is set
+constexpr int K = 16;
+struct AccIn { long long a[K], b[K], c; int n, sg; };
+__global__ void k_acc(const AccIn* in, long long* out, int m) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= m) return;
+  const AccIn& t = in[i];
+  acc<48> s;
+  for (int k = 0; k < t.n; ++k) {
+    if ((t.sg >> k) & 1) fms(s, fxp<48>{t.a[k]}, fxp<48>{t.b[k]}); else fma(s, fxp<48>{t.a[k]}, fxp<48>{t.b[k]});
+  }
+  if ((t.sg >> K) & 1) s -= fxp<48>{t.c}; else s += fxp<48>{t.c};
+  out[i] = to_fxp(s).v;
+}
+static std::vector<long long> run_acc(const std::vector<AccIn>& in) {
+  const int m = (int)in.size();
+  AccIn* di; long long* dout;
+  std::vector<long long> out(m);
+  CHECK(cudaMalloc(&di, m * sizeof(AccIn))); CHECK(cudaMalloc(&dout, m * 8));
+  CHECK(cudaMemcpy(di, in.data(), m * sizeof(AccIn), cudaMemcpyHostToDevice));
+  k_acc<<<(m + 255) / 256, 256>>>(di, dout, m);
+  CHECK(cudaGetLastError());
+  CHECK(cudaMemcpy(out.data(), dout, m * 8, cudaMemcpyDeviceToHost));
+  CHECK(cudaFree(di)); CHECK(cudaFree(dout));
+  return out;
+}
+// |a|, |b| < 2^53 and |c| < 2^57 keep the sums within int64. In a quarter of the cases every product is an odd
+// multiple of 2^47 (a: odd times 2^24, b: odd times 2^23), so the exact sum is a tie whenever the number of terms is odd
+static void test_acc() {
+  const int m = 1 << 18;
+  std::vector<AccIn> in(m);
+  for (int i = 0; i < m; ++i) {
+    AccIn& t = in[i];
+    t = AccIn{};
+    t.n = rint_in(0, K); t.sg = (int)(rnd() & ((2u << K) - 1));
+    t.c = (i & 3) == 1 ? 0 : (long long)rnd_i(57);
+    for (int k = 0; k < t.n; ++k) {
+      t.a[k] = (long long)rnd_i(53); t.b[k] = (long long)rnd_i(53);
+      if ((i & 3) == 1) { t.a[k] = (long long)((rnd_i(28) | 1) * ((I)1 << 24)); t.b[k] = (long long)((rnd_i(28) | 1) * ((I)1 << 23)); }
+    }
+  }
+  const std::vector<long long> out = run_acc(in);
+  long bad = 0;
+  for (int i = 0; i < m; ++i) {
+    const AccIn& t = in[i];
+    I exact = 0;   // the sum times 2^96
+    for (int k = 0; k < t.n; ++k) {
+      const I p = (I)t.a[k] * t.b[k];
+      if ((t.sg >> k) & 1) exact -= p; else exact += p;
+    }
+    const I c = ((t.sg >> K) & 1) ? -(I)t.c : (I)t.c;
+    bad += out[i] != round_div(exact + c * ((I)1 << 48), (I)1 << 48, false);
+  }
+  report("acc<48>", m, bad);
+}
+
 // ---------------------------------------------------------------- rounding of coefficients (host)
 static void test_quant() {
   long bad = 0, bad2 = 0;
@@ -134,6 +191,7 @@ int main() {
     return near62(o.v, (I)t.a * t.c - (I)t.b * t.d, 5) && near62(o.w, (I)t.a * t.d + (I)t.b * t.c, 5);
   });
   test_sum();
+  test_acc();
   test_quant();
   // |a|, |c| < 2^55 and e >= 24 keep the results within int64. Exact ties are made on purpose: for a b, two odd numbers
   // times 2^24 and 2^23 (the product is an odd multiple of 2^47); for the coefficient, a small a with e of 1 to 4

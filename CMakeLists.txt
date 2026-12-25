@@ -25,6 +25,10 @@ if(FXP64_BUILD_TESTS)
   add_executable(tutorial_basics tutorial/basics.cu)
   target_link_libraries(tutorial_basics PRIVATE fxp64::fxp64)
   add_test(NAME tutorial COMMAND tutorial_basics)
+  # Benchmark of acc<F>, not a test: run it by hand
+  add_executable(bench_acc bench/bench_acc.cu)
+  target_link_libraries(bench_acc PRIVATE fxp64::fxp64)
+  target_compile_options(bench_acc PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
   # One GPU process at a time, also under ctest -j: starting several at once can fail with "out of memory"
   set_tests_properties(arith tutorial PROPERTIES RESOURCE_LOCK gpu)
 endif()

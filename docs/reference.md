@@ -4,11 +4,11 @@ English | [日本語](reference.ja.md)
 
 A value v is held as the integer V = v · 2^F, where F is the number of fraction bits. One LSB is the integer 1, that is, 2^-F in value. No function checks for overflow. Every name is in the namespace `fxp64`.
 
-`fxp64.cuh` includes the type `fxp<F>` and the shifts. The tools for particular schemes are included separately.
+`fxp64.cuh` includes the type `fxp<F>`, its accumulator `acc<F>` and the shifts. The tools for particular schemes are included separately.
 
 | Header | Contents |
 |---|---|
-| `fxp64.cuh` | `fxp<F>` (`fxp.cuh`) and the shifts (`fixed_point.cuh`) |
+| `fxp64.cuh` | `fxp<F>` (`fxp.cuh`), `acc<F>` (`acc.cuh`) and the shifts (`fixed_point.cuh`) |
 | `fft.cuh` | products with twiddle factors |
 | `bfp.cuh` | exact 128-bit sums for the exponent of block floating point |
 | `coef32.cuh` | products with coefficients of at most 31 bits, and `shl64` |
@@ -28,6 +28,19 @@ A value v is held as the integer V = v · 2^F, where F is the number of fraction
 | `quant(c, m, e)` | c rounded to m 2^-e, m a 31-bit integer (the `coef` of c) | host, c > 0 |
 
 Each product rounds once, so `a * b * c` rounds twice and its bits depend on the order of the factors.
+
+## Sums of products (`acc.cuh`, included by `fxp64.cuh`)
+
+`acc<F>` holds s = a1 b1 + a2 b2 + ... + c1 + c2 + ... (a, b, c: `fxp<F>`). The products are added exactly in 128 bits (the value times 2^(2F)), and `to_fxp(s)` rounds once. The result is the exact sum rounded to nearest, so no other int64 result is closer; the error is at most 1/2 LSB whatever the number of terms, where `s = s + a * b` written out by hand rounds every product and its error grows to N/2 LSB for N products. The result does not depend on the order of the terms or of the threads. Every partial sum must stay below 2^(127-2F) in magnitude, and the result below 2^(63-F).
+
+| Expression | Computes |
+|---|---|
+| `acc<F> s;` | s = 0 |
+| `fma(s, a, b)`, `fms(s, a, b)` | s += a b, s -= a b |
+| `s += c`, `s -= c` | s += c, s -= c (exact) |
+| `to_fxp(s)` | s as `fxp<F>`, rounded to nearest, ties toward +∞ (`rshift_rnd`) |
+
+`acc` saves the rounding and the shift of each product: about 27 → 22.5 SASS instructions per term (nvcc 12.5, sm_89, F = 40). On an RTX 4060 Laptop GPU (`bench/bench_acc.cu`, F = 40, two runs) it took 0.77 to 0.89 times the time of `s = s + a * b` in sums of values held in registers, and 0.86 times in a 17-point stencil; a stencil of up to 9 points over global memory was limited by memory and took the same time with both.
 
 ## Shifts (`fixed_point.cuh`, included by `fxp64.cuh`)
 

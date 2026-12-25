@@ -22,9 +22,12 @@ template <int F> struct fxp {
 struct coef { long long m; int e; };
 // Rounds c to m 2^-e (m < 2^31) and returns the integer m and the exponent e (host)
 static inline void quant(double c, long long& m, int& e) {
-  int e2; frexp(c, &e2);
+  int e2;
+  (void)frexp(c, &e2);   // only the exponent e2 is used; the mantissa is discarded
   e = 31 - e2;
   m = llrint(ldexp(c, e));
+  // If the rounding carried m up to exactly 2^31 (32 bits), halve m and decrease e by 1: m 2^-e keeps its value and m
+  // fits in 31 bits again. Nothing is lost, since the lowest bit of 2^31 is 0
   if (m >= (1LL << 31)) { m >>= 1; e -= 1; }
 }
 
