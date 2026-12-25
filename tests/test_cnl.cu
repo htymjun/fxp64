@@ -1,4 +1,4 @@
-// CNL の型を使う層（scaled_cnl.cuh）の検査：指数の規則はコンパイル時に，値は __int128 の正解と比べて確かめる．
+// Tests of the CNL layer (scaled_cnl.cuh): exponents at compile time, values against exact results from __int128.
 #include <type_traits>
 #include <fxp64/scaled_cnl.cuh>
 #include "test_util.cuh"
@@ -10,7 +10,7 @@ static_assert(std::is_same<decltype(fx::round_shr<2>(s64<-50>{})), s64<-48>>::va
 
 struct Mulhi { static __device__ Out f(const In& t) { return {fx::rep(fx::mulhi(fx::wrap<-48>(t.a), fx::wrap<-66>(t.b))), 0}; } };
 struct Round { static __device__ Out f(const In& t) { return {fx::rep(fx::round_shr<2>(fx::wrap<-50>(t.a))), 0}; } };
-struct Ops { static __device__ Out f(const In& t) {   // CNL の演算子
+struct Ops { static __device__ Out f(const In& t) {   // CNL operators
   const auto a = fx::wrap<-48>(t.c), b = fx::wrap<-48>(t.d);
   const s64<-48> r = 45 * (a - b) + (-a);
   return {fx::rep(r), 0}; } };

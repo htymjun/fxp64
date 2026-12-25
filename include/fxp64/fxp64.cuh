@@ -1,4 +1,4 @@
-// 外部のライブラリに依存しない部品をまとめて取り込む．CNL を使う scaled_cnl.cuh は含まない
+// Includes every part that has no external dependency. scaled_cnl.cuh, which uses CNL, is not included
 #pragma once
 #include "fixed_point.cuh"
 #include "wide_mul.cuh"

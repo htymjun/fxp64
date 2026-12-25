@@ -1,4 +1,4 @@
-// fxp64 の演算を，ホストの __int128 で求めた正解と比べる．計時はしない．失敗があれば 1 を返す．
+// Compares the arithmetic of fxp64 with exact results from __int128 on the host. Returns 1 on any failure.
 #include <climits>
 #include <cmath>
 #include <fxp64/fxp64.cuh>
@@ -16,7 +16,7 @@ struct Q62Cmul {
   static __device__ Out f(const In& t) { long long r, i; q62_cmul(t.a, t.b, t.c, t.d, r, i); return {r, i}; }
 };
 
-// make(t, i) で入力を作り，ok(t, o) で結果を確かめる
+// make(t, i) fills the input and ok(t, o) checks the result
 template <class F, class MK, class OK> void test(const char* name, MK make, OK ok) {
   std::vector<In> in(N);
   for (int i = 0; i < N; ++i) { in[i] = In{}; make(in[i], i); }
@@ -27,7 +27,7 @@ template <class F, class MK, class OK> void test(const char* name, MK make, OK o
 }
 static I absi(I x) { return x < 0 ? -x : x; }
 
-// ---------------------------------------------------------------- 128 bit の和：1 ブロック 128 スレッド（4 warp）
+// ---------------------------------------------------------------- 128-bit sums: 128 threads (4 warps) per block
 __global__ void k_sum(const long long* x, unsigned long long* p, unsigned long long* lane) {
   const int i = blockIdx.x * 128 + threadIdx.x;
   const U w = warp_sum128(abs128(x[i]));
@@ -37,7 +37,7 @@ __global__ void k_sum(const long long* x, unsigned long long* p, unsigned long l
 static void test_sum() {
   const int n = 1 << 16;
   std::vector<long long> x(n);
-  for (long long& v : x) v = (rnd() & 1) ? (long long)(rnd() >> 1) : -(long long)(rnd() >> 1);   // 桁上がりが起きる大きさ
+  for (long long& v : x) v = (rnd() & 1) ? (long long)(rnd() >> 1) : -(long long)(rnd() >> 1);   // large enough to carry
   long long* dx; unsigned long long *dp, *dl;
   CHECK(cudaMalloc(&dx, n * 8)); CHECK(cudaMalloc(&dp, 16)); CHECK(cudaMalloc(&dl, n * 16));
   CHECK(cudaMemset(dp, 0, 16));
@@ -61,7 +61,7 @@ static void test_sum() {
   report("atomic_add128", 1, ((((U)p[1]) << 64) | p[0]) != total);
 }
 
-// ---------------------------------------------------------------- 係数の丸め（ホスト）
+// ---------------------------------------------------------------- rounding of coefficients (host)
 static void test_quant() {
   long bad = 0, bad2 = 0;
   const int n = 100000;
@@ -83,7 +83,7 @@ static void test_quant() {
 int main() {
   test<Rshift128>("rshift_rnd", [](In& t, int) { t.s = rint_in(-20, 120); t.x = rnd_i(t.s < 0 ? 100 : 125); },
     [](const In& t, const Out& o) { return o.v == (t.s <= 0 ? t.x * ((I)1 << -t.s) : round_div(t.x, (I)1 << t.s, false)); });
-  // 半分ちょうどの入力が多く出るように，小さいシフトを混ぜる
+  // Mix in small shifts so that exact ties are frequent
   test<Rshift64>("rshift_*64", [](In& t, int i) { t.s = (i & 1) ? rint_in(1, 4) : rint_in(-20, 61); t.a = (long long)rnd_i(t.s < 0 ? 42 : 62); },
     [](const In& t, const Out& o) {
       if (t.s <= 0) return o.v == (I)t.a * ((I)1 << -t.s) && o.w == o.v;
@@ -95,12 +95,12 @@ int main() {
     [](const In& t, const Out& o) { int b = 0; for (I x = t.x; x; x >>= 1) ++b; return o.v == b; });
   test<Mul6432>("mul6432", [](In& t, int i) {
       t.a = (i & 1) ? (long long)rnd() : (long long)rnd_i(63); t.b = (long long)(rnd() >> 33);
-      if (i < 8) { t.a = (i & 1) ? LLONG_MIN : LLONG_MAX; t.b = (i & 2) ? 0x7FFFFFFF : (i & 4) ? 0 : 1; }   // 端の値
+      if (i < 8) { t.a = (i & 1) ? LLONG_MIN : LLONG_MAX; t.b = (i & 2) ? 0x7FFFFFFF : (i & 4) ? 0 : 1; }   // extreme values
     }, [](const In& t, const Out& o) { return o.v == floor_div((I)t.a * t.b, (I)1 << 32); });
   test<Div6>("div6_rne", [](In& t, int i) { t.a = i < 4096 ? i - 2048 : (long long)rnd_i(62); },
     [](const In& t, const Out& o) { return o.v == round_div(t.a, 6, true); });
 
-  // 回転因子は単位円の上の点．データの下位の語が -2^31 になる値を 1/4 混ぜる
+  // Factors on the unit circle. A quarter of the data have a low word of -2^31
   auto data = [](int i) { long long v = (long long)rnd_i(62); if ((i & 3) == 0) v = (v & ~0xFFFFFFFFLL) | 0x80000000LL; return v; };
   auto twiddle = [&](In& t, int i) {
     do {
@@ -109,7 +109,7 @@ int main() {
     } while (!q62_ok(t.b));
     t.c = data(i); t.d = data(i >> 2);
   };
-  // 上限は 2 倍して整数で比べる：|2 (r 2^62 - 厳密な積)| <= 3 2^62（実数），5 2^62（複素数）
+  // Bounds are compared in integers after doubling: |2 (r 2^62 - exact)| <= 3 2^62 (real), 5 2^62 (complex)
   auto near62 = [](I r, I exact, int twice) { return 2 * absi(r * ((I)1 << 62) - exact) <= (I)twice << 62; };
   test<Q62Mul>("q62_mul", twiddle, [&](const In& t, const Out& o) { return near62(o.v, (I)t.a * t.c, 3); });
   test<Q62Cmul>("q62_cmul", twiddle, [&](const In& t, const Out& o) {

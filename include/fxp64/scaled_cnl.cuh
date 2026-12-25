@@ -1,11 +1,11 @@
-// 指数を型に持つ int64 の固定小数点（CNL の scaled_integer を使う．任意）．
+// int64 fixed point with the exponent in the type (optional; uses CNL's scaled_integer).
 //
-// 値は rep 2^E で，指数 E はテンプレート引数なので，実行時に持つのは 64 bit の rep だけである．
-// CNL（submodules/cnl，Boost Software License 1.0）には __device__ の指定がないが，すべて constexpr なので，
-// nvcc の --expt-relaxed-constexpr と C++20 で使える（CMake の fxp64::cnl がこの指定を加える）．
-// 演算子（+，-，符号の反転，小さい整数との積）は CNL のものをそのまま使い，CNL にない演算を関数で足す：
-//   mulhi(a, b)            a b 2^-64 の切り捨て：power<Ea> x power<Eb> -> power<Ea + Eb + 64>
-//   round_shr<S>(x)        (x + 2^(S-1)) >> S：power<E> -> power<E + S>（半分は +∞ 方向，S >= 1）
+// The value is rep 2^E. E is a template argument, so only the 64-bit rep exists at run time.
+// CNL (submodules/cnl, Boost Software License 1.0) has no __device__ annotations, but it is constexpr throughout and
+// works with nvcc's --expt-relaxed-constexpr and C++20 (the CMake target fxp64::cnl adds both).
+// The operators (+, -, negation, product with a small integer) are CNL's own. Two operations are added as functions:
+//   mulhi(a, b)            a b 2^-64, rounded down: power<Ea> x power<Eb> -> power<Ea + Eb + 64>
+//   round_shr<S>(x)        (x + 2^(S-1)) >> S: power<E> -> power<E + S> (ties toward +inf, S >= 1)
 #pragma once
 #include <cuda_runtime.h>
 #include <cnl/scaled_integer.h>

@@ -1,13 +1,13 @@
-// int64 の絶対値の和を 128 bit で厳密に求める部品．足す順序によらず，結果の bit が決まる．
+// Exact 128-bit sums of the absolute values of int64 numbers. The bits of the result do not depend on the order.
 //
-// ブロック浮動小数点の指数（bit 長の最大値）を決めるのに使う：bitlen128(和) が，その並びの部分和の上限になる
+// Used to choose the exponent in block floating point: bitlen128(sum) bounds every partial sum of the sequence
 #pragma once
 #include "fixed_point.cuh"
 
-// 前提：x は INT64_MIN でない
+// Condition: x is not INT64_MIN
 __device__ __forceinline__ unsigned __int128 abs128(i64 x) { return (unsigned __int128)(x < 0 ? -x : x); }
 
-// warp の 32 レーンの和（全レーンが同じ値を受け取る）．32 レーンすべてが動いていること
+// Sum over the 32 lanes of a warp (every lane receives it). All 32 lanes must be active
 __device__ __forceinline__ unsigned __int128 warp_sum128(unsigned __int128 v) {
 #pragma unroll
   for (int o = 16; o > 0; o >>= 1) {
@@ -17,7 +17,7 @@ __device__ __forceinline__ unsigned __int128 warp_sum128(unsigned __int128 v) {
   }
   return v;
 }
-// (p[0]：下位，p[1]：上位) += v．上位と下位は別々に更新するので，読むのはすべての加算が終わったあとにする
+// (p[0]: low, p[1]: high) += v. The two words are updated separately, so read them only after all additions have finished
 __device__ __forceinline__ void atomic_add128(unsigned long long* p, unsigned __int128 v) {
   const unsigned long long lo = (unsigned long long)v, hi = (unsigned long long)(v >> 64);
   const unsigned long long old = atomicAdd(p, lo);

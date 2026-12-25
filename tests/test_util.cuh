@@ -1,4 +1,4 @@
-// 検査の共通部品：乱数，デバイスでの一括の計算，__int128 による正解．
+// Common parts of the tests: random numbers, evaluation on the device, exact results with __int128.
 #pragma once
 #include <cuda_runtime.h>
 #include <cstdio>
@@ -16,7 +16,7 @@
 
 typedef __int128 I;
 typedef unsigned __int128 U;
-struct In { I x; long long a, b, c, d; int s; };   // 入力の組．使う成分は検査ごとに違う
+struct In { I x; long long a, b, c, d; int s; };   // one set of inputs; each test uses some of them
 struct Out { I v, w; };
 
 template <class F> __global__ void k_map(const In* in, Out* out, int n) {
@@ -40,13 +40,13 @@ template <class F> std::vector<Out> run(const std::vector<In>& in) {
 static unsigned long long g_seed = 0x9E3779B97F4A7C15ull;
 static unsigned long long rnd() { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 7; g_seed ^= g_seed << 17; return g_seed; }
 static int rint_in(int lo, int hi) { return lo + (int)(rnd() % (unsigned)(hi - lo + 1)); }
-// |x| < 2^bits の乱数．大きさを 2^0〜2^bits に散らす
+// Random x with |x| < 2^bits, with magnitudes spread over 2^0 to 2^bits
 static I rnd_i(int bits) {
   const int b = rint_in(0, bits);
   const U u = (((U)rnd() << 64) | rnd()) & (((U)1 << b) - 1);
   return (rnd() & 1) ? -(I)u : (I)u;
 }
-// 床の割り算と，最近接への丸め（ちょうど半分は even なら偶数へ，そうでなければ +∞ 方向）
+// Floor division, and rounding to nearest (ties to even if even is set, otherwise toward +inf)
 static I floor_div(I x, I d) { const I q = x / d; return q - (x - q * d < 0 ? 1 : 0); }
 static I round_div(I x, I d, bool even) {
   const I q = floor_div(x, d), r2 = 2 * (x - q * d);
