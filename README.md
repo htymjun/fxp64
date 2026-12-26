@@ -9,13 +9,14 @@ A value v is held as the integer V = v · 2^F. Integer additions, and sums with 
 | Path | Contents |
 |---|---|
 | `include/fxp64/` | The implementation. Include `fxp64.cuh`; `fft.cuh`, `bfp.cuh` and `coef32.cuh` separately when needed |
+| `include/fxp64/ozaki/` | Experimental: exact products with small integer coefficients on the Tensor Cores ([docs/ozaki.md](docs/ozaki.md)) |
 | [docs/reference.md](docs/reference.md) | List of functions and their conditions |
 | [tutorial/](tutorial/README.md) | The very basics: convert, add, multiply, sum |
 | `tests/` | Tests against exact results from `__int128` |
 
 ## Dependencies
 
-The library needs only CUDA (C++17). It has no other dependency.
+The library needs only CUDA (C++17; C++20 for `ozaki/`). It has no other dependency.
 
 ## Usage
 

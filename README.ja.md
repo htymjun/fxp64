@@ -9,13 +9,14 @@ int64 の固定小数点の演算を集めた，CUDA C++ のヘッダだけの�
 | パス | 内容 |
 |---|---|
 | `include/fxp64/` | 実装．`fxp64.cuh` を include する．`fft.cuh`，`bfp.cuh`，`coef32.cuh` は必要なときに別に include する |
+| `include/fxp64/ozaki/` | 試験的な部品：小さな整数の係数との厳密な積を Tensor Core で求める（[docs/ozaki.md](docs/ozaki.ja.md)） |
 | [docs/reference.md](docs/reference.ja.md) | 関数の一覧と条件 |
 | [tutorial/](tutorial/README.ja.md) | 初歩の使い方：変換，足し算，掛け算，総和 |
 | `tests/` | `__int128` の正解と比べる検査 |
 
 ## 依存するもの
 
-ライブラリが要るのは CUDA（C++17）だけで，ほかには何にも依存しない．
+ライブラリが要るのは CUDA（C++17．`ozaki/` だけは C++20）だけで，ほかには何にも依存しない．
 
 ## 使い方
 
