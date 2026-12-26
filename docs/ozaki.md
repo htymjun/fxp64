@@ -15,6 +15,8 @@ This is a special case of the Ozaki scheme [1]: the values are split into digits
 | none, `tc::fp16` | HMMA | 5 or 6 of 10 bits |
 | `tc::int8` | IMMA | 7 or 8 bytes |
 | `tc::by_gpu` | INT8 on sm_89, sm_100 and sm_120, otherwise FP16 | as above |
+| `tc::int8_half` | IMMA | 4 halves of 16 bits, both bytes of a half in one instruction |
+| `tc::fp16_byte` | HMMA | 7 or 8 digits of 8 bits |
 
 `tc::by_gpu` follows measured instruction rates, not timings of complete kernels.
 
@@ -64,6 +66,8 @@ __global__ void k_product(const X* a, X* out) {                       // a[16][1
 
 With `tc::by_gpu`, satisfy the FP16 column.
 
+`tc::int8_half` has the conditions of INT8, except that `digits<5>` with CMAX > 127 accepts any value. `tc::fp16_byte` has the conditions of FP16 on the coefficients, but with P and N ≤ 3279 for both compositions, and those of INT8 on the values. Placing the bytes of a value along the inner dimension, with the bytes of the constant in a Toeplitz matrix, is known [7]. Neither form has been timed.
+
 - `coef_ok<M>(c)`, or `coef_ok<M1, M2>(c1, c2)` for `execute_sum`, checks the coefficients on the host.
 - `#define FXP64_OZAKI_CHECK` before the include makes `split` print the value and stop the kernel if a value is out of range. For debugging only.
 
@@ -79,3 +83,4 @@ With `tc::by_gpu`, satisfy the FP16 column.
 4. A. Schwarz et al., Guaranteed DGEMM Accuracy While Using Reduced Precision Tensor Cores Through Extensions of the Ozaki Scheme, [arXiv:2511.13778](https://arxiv.org/abs/2511.13778).
 5. D. Lu, A. Maeder, M. Luisier, A. N. Ziogas, EmuGEMM: Fused Tensor Core Kernels for Precision Emulation in Matrix Multiplication, [arXiv:2606.25453](https://arxiv.org/abs/2606.25453).
 6. S. Jayashankar et al., Celeritas: Architecture-Aware FHE Kernel Generation Across Diverse GPUs, [arXiv:2612.06132](https://arxiv.org/abs/2612.06132).
+7. J. Tong et al., CROSS: Leveraging ASIC AI Chips for Homomorphic Encryption, [arXiv:2501.07047](https://arxiv.org/abs/2501.07047).

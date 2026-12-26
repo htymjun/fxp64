@@ -23,11 +23,12 @@
 // The instruction is selected by adding engine<X> as the 8th and last descriptor (FP16 if omitted):
 //   tc::fp16    HMMA, digits of 10 bits
 //   tc::int8    IMMA, digits of 8 bits (int8.cuh). digits<5> and digits<6> then mean 7 and 8 bytes
-//   tc::by_gpu  one of the two, depending on the GPU generation the kernel is compiled for (tc_of_gpu)
+//   tc::int8_half, tc::fp16_byte  other ways to split the values for IMMA and HMMA (half.cuh). Same number of bytes as tc::int8. Not timed
+//   tc::by_gpu  tc::fp16 or tc::int8, depending on the GPU generation the kernel is compiled for (tc_of_gpu)
 // The bits of the result are the same for all of them. The number of words and the type of the accumulator differ, so code that calls mul
 // directly should use digit_type, acc_type, mul<P> and ND.
 //
-// The caller must satisfy the conditions at the top of split.cuh, coef.cuh, mma.cuh, compose.cuh and int8.cuh; otherwise the result is wrong
+// The caller must satisfy the conditions at the top of split.cuh, coef.cuh, mma.cuh, compose.cuh, int8.cuh and half.cuh; otherwise the result is wrong
 // without any error. Two aids: coef_ok checks the coefficients on the host, and defining FXP64_OZAKI_CHECK before the include makes split
 // stop the kernel at a value out of range (for debugging: it adds instructions).
 //
@@ -36,6 +37,7 @@
 #include "../fxp.cuh"
 #include "coef.cuh"
 #include "compose.cuh"
+#include "half.cuh"
 #include "int8.cuh"
 #include "mma.cuh"
 #include "split.cuh"
@@ -58,7 +60,7 @@ template <int D, pick X = pick::mask> struct digits { static constexpr bool ozak
 template <sum X> struct composition { static constexpr bool ozaki_op = true; template <int D> using sum_type = typename std::conditional<X == sum::pair, PairSum<D>, WideSum<D>>::type; };
 namespace function { struct mm { static constexpr bool ozaki_op = true, is_mm = true; }; }
 namespace level { struct warp { static constexpr bool ozaki_op = true, is_warp = true; }; }
-enum class tc { fp16, int8, by_gpu };                         // Tensor Core instruction
+enum class tc { fp16, int8, by_gpu, int8_half, fp16_byte };                         // Tensor Core instruction
 template <tc X> struct engine { static constexpr tc TC = X; };
 // The choice of by_gpu: the INT8 form needs fewer instructions for splitting, so it is used where IMMA is at least as fast as HMMA.
 // This rests only on measured instruction rates (instructions/s of the whole GPU), not on timings of complete kernels:
@@ -295,6 +297,127 @@ template <class... O> struct desc8 {
   }
 };
 
+// ---------------------------------------------------------------- complete descriptors on 16-bit halves (half.cuh). Called in the same way as desc
+// Steps 3 and 4 for the descriptor G: S products of the same values with the coefficients c[i]
+template <class G, int S>
+__device__ __forceinline__ void execute_digits(const typename G::coef_type (&c)[S], const typename G::split_type& x, typename G::value_type (&o)[S][4]) {
+  typename G::sum_type s[S];
+  each_digit<G::ND>([&](auto pc) {
+    constexpr int P = decltype(pc)::value;
+    typename G::digit_type w;
+    x.template digit<P>(w);
+#pragma unroll
+    for (int i = 0; i < S; ++i) { typename G::acc_type d[4]; G::template mul<P>(d, c[i], w); s[i].template add<P>(d); }
+  });
+#pragma unroll
+  for (int i = 0; i < S; ++i)
+#pragma unroll
+    for (int r = 0; r < 4; ++r) o[i][r] = {s[i].template get<G::CS>(r)};
+}
+// The values are distributed over the lanes as in desc, two per word
+template <class G, class SPLIT, int BITS, class T> __device__ __forceinline__ SPLIT split_halves(int lane, const T& v) {
+  const int g = lane >> 2, t = 2 * (lane & 3);
+  SPLIT s;
+#pragma unroll
+  for (int i = 0; i < G::WV; ++i) {
+    const int kb = G::CA ? i : i >> 1;
+    unsigned long long x[2];
+#pragma unroll
+    for (int e = 0; e < 2; ++e) {
+      const int k = 8 * kb + t + e;
+      x[e] = (8 * kb + 8 <= G::K || k < G::K) ? (unsigned long long)((G::CA ? v(k, g) : v(g + 8 * (i & 1), k)).v) : 0ull;
+      check_value<BITS>(x[e]);
+    }
+    s.set(i, x[0], x[1]);
+  }
+  return s;
+}
+template <class... O> struct desc8h {
+  struct all : O... {};
+  typedef typename all::value_type value_type;
+  typedef ByteSum sum_type;
+  static constexpr int M = all::M, N = all::N, K = all::K;
+  static constexpr bool CA = all::coef_side == side::a;
+  static constexpr long long CS = all::coef_sum;              // unused (the digits have no offset)
+  static_assert(all::is_mm && all::is_warp && M == 16 && N == 8, "ozaki: one warp computes a 16 x 8 product");
+  static_assert(K > 8 && K <= 24 && (all::ND == 5 || all::ND == 6), "ozaki: 8 < K <= 24, 5 or 6 digits");
+  static_assert(all::coef_max >= 1 && all::coef_max <= 32639, "ozaki: |coefficient| <= 32639");
+  static constexpr int KB = (K + 7) / 8;                      // number of blocks of 8 inputs (16 bytes); inputs from K on are filled with 0
+  static constexpr int coef_max = all::coef_max;
+  static constexpr int NC = coef_max <= 127 ? 2 : 3;          // coefficient matrices: E, O and, if needed, G
+  static constexpr bool S7 = all::ND == 5 && NC == 2;         // leave out the top byte and take byte 6 as signed
+  static constexpr int ND = 8;                                // number of weights for each_digit
+  static constexpr int WC1 = (CA ? 2 : 1) * KB, WC = NC * WC1, WV = (CA ? 1 : 2) * KB;
+  typedef int acc_type;
+  typedef uint32_t digit_type[2 * WV];
+  typedef half_type<WV> split_type;
+
+  __host__ __device__ static constexpr int row(int lane, int r) { return (lane >> 2) + 8 * (r >> 1); }
+  __host__ __device__ static constexpr int col(int lane, int r) { return 2 * (lane & 3) + (r & 1); }
+
+  struct coef_type { uint32_t w[WC]; };                       // [E, O, G][word]
+#pragma nv_exec_check_disable
+  template <class PACK, class F> __host__ __device__ __forceinline__ static coef_type make_coef(int lane, PACK, F c) {   // PACK is unused
+    const int g = lane >> 2, t = 2 * (lane & 3);
+    coef_type f;
+#pragma unroll
+    for (int i = 0; i < WC1; ++i) {
+      const int out = CA ? g + 8 * (i & 1) : g, k = 8 * (CA ? i >> 1 : i) + t;
+      const int a = k < K ? (int)c(out, k) : 0, b = k + 1 < K ? (int)c(out, k + 1) : 0;
+      f.w[i] = pack4(coef_lo(a), 0, coef_lo(b), 0);
+      f.w[WC1 + i] = pack4(coef_hi(a), coef_lo(a), coef_hi(b), coef_lo(b));
+      if constexpr (NC == 3) f.w[2 * WC1 + i] = pack4(0, coef_hi(a), 0, coef_hi(b));
+    }
+    return f;
+  }
+  // The same from the words of O alone (coef_type::w[WC1 .. 2 WC1 - 1]), for a table that holds only O: one PRMT for each word of E and of G
+  __device__ __forceinline__ static coef_type from_odd(const uint32_t (&o)[WC1]) {
+    coef_type f;
+#pragma unroll
+    for (int i = 0; i < WC1; ++i) {
+      f.w[i] = __byte_perm(o[i], 0u, 0x4341); f.w[WC1 + i] = o[i];
+      if constexpr (NC == 3) f.w[2 * WC1 + i] = __byte_perm(o[i], 0u, 0x2404);
+    }
+    return f;
+  }
+  template <class T> __device__ __forceinline__ static split_type split(int lane, const T& v) { return split_halves<desc8h, split_type, S7 ? 56 : 64>(lane, v); }
+
+  // Step 3: the sums of products of weight 2^(8P). mac: D +=, mul: D =
+  template <int P> __device__ __forceinline__ static void mac(int (&d)[4], const coef_type& c, const uint32_t (&x)[2 * WV]) {
+    if constexpr (P & 1) { if constexpr (!(S7 && P == 7)) one<false>(d, c.w + WC1, x); }
+    else {
+      one<S7 && P == 6>(d, c.w, x);
+      if constexpr (NC == 3 && P > 0) one<false>(d, c.w + 2 * WC1, x + WV);
+    }
+  }
+  template <int P> __device__ __forceinline__ static void mul(int (&d)[4], const coef_type& c, const uint32_t (&x)[2 * WV]) {
+    d[0] = d[1] = d[2] = d[3] = 0;
+    mac<P>(d, c, x);
+  }
+  template <bool S> __device__ __forceinline__ static void one(int (&d)[4], const uint32_t* c, const uint32_t* x) {   // S: whether the bytes of the values are signed
+    const uint32_t *a = CA ? c : x, *b = CA ? x : c;
+    imma_acc<32, CA || S, !CA || S>(d, a, b);
+    if constexpr (KB == 3) imma_acc<16, CA || S, !CA || S>(d, a + 4, b + 2);
+  }
+
+  template <int S> __device__ __forceinline__ void execute(const coef_type (&c)[S], const split_type& x, value_type (&o)[S][4]) const {
+    execute_digits<desc8h>(c, x, o);
+  }
+};
+// The FP16 form with digits of 8 bits: only the digits and the recombination differ from desc
+template <class... O> struct descb : desc<O...> {
+  typedef desc<O...> base;
+  typedef typename base::value_type value_type;
+  typedef typename base::coef_type coef_type;
+  static constexpr int ND = base::ND + 2;                     // 7 for digits<5>, 8 for digits<6>
+  typedef FByteSum<ND> sum_type;
+  typedef fbyte_type<base::WV, ND> split_type;
+  template <class T> __device__ __forceinline__ static split_type split(int lane, const T& v) { return split_halves<descb, split_type, 8 * ND>(lane, v); }
+  template <int S> __device__ __forceinline__ void execute(const coef_type (&c)[S], const split_type& x, value_type (&o)[S][4]) const {
+    execute_digits<descb>(c, x, o);
+  }
+};
+
 // C = A1 B1 + A2 B2. The two products are added in the accumulator, digit by digit, and recombined once (exact, since the digits have the same
 // weight). The conditions on the coefficients apply to the two products together: P, N and the sum are those of both
 template <class M1, class M2>
@@ -328,7 +451,9 @@ __host__ __device__ constexpr auto operator+(A, B) { return typename join<typena
 // Adding engine to a complete descriptor selects the instruction. The INT8 form ignores the pick of digits and the composition
 template <class... O, tc X> __host__ __device__ constexpr auto operator+(desc<O...>, engine<X>) {
   constexpr tc E = X == tc::by_gpu ? tc_of_gpu() : X;
-  return typename std::conditional<E == tc::int8, desc8<O...>, desc<O...>>::type{};
+  if constexpr (E == tc::int8_half) return desc8h<O...>{};
+  else if constexpr (E == tc::fp16_byte) return descb<O...>{};
+  else return typename std::conditional<E == tc::int8, desc8<O...>, desc<O...>>::type{};
 }
 
 // ---------------------------------------------------------------- check of the coefficients (host)
@@ -364,7 +489,8 @@ template <class M1, class... M, class F1, class... F> bool coef_ok(F1 c1, F... c
   if constexpr (std::is_same<typename M1::acc_type, float>::value) {
     constexpr long long CS = (M1::CS + ... + M::CS);
     constexpr bool PAIR = std::is_same<typename M1::sum_type, PairSum<M1::ND>>::value;
-    const long long lim = !PAIR ? 2049 : CS == 0 ? 1204 : 601;                        // mma.cuh and compose.cuh
+    constexpr bool BYTE = std::is_same<typename M1::sum_type, FByteSum<M1::ND>>::value;
+    const long long lim = BYTE ? 3279 : !PAIR ? 2049 : CS == 0 ? 1204 : 601;                        // mma.cuh, compose.cuh, half.cuh
     ok = ok && p <= lim && n <= lim;
   }                                                           // INT8: always satisfied by up to 2 products of 24 inputs
   return ok && sizeof...(M) < 2;
