@@ -12,6 +12,7 @@ A value v is held as the integer V = v · 2^F, where F is the number of fraction
 | `fft.cuh` | products with twiddle factors |
 | `bfp.cuh` | exact 128-bit sums for the exponent of block floating point |
 | `coef32.cuh` | products with coefficients of at most 31 bits, and `shl64` |
+| `ozaki/gemm.cuh` | experimental: exact products on the Tensor Cores, described in [ozaki.md](ozaki.md) |
 
 ## Fraction bits in the type (`fxp.cuh`, included by `fxp64.cuh`)
 
@@ -40,7 +41,7 @@ Each product rounds once, so `a * b * c` rounds twice and its bits depend on the
 | `s += c`, `s -= c` | s += c, s -= c (exact) |
 | `to_fxp(s)` | s as `fxp<F>`, rounded to nearest, ties toward +∞ (`rshift_rnd`) |
 
-`acc` saves the rounding and the shift of each product: about 27 → 22.5 SASS instructions per term (nvcc 12.5, sm_89, F = 40). On an RTX 4060 Laptop GPU (`bench/bench_acc.cu`, F = 40, two runs) it took 0.77 to 0.89 times the time of `s = s + a * b` in sums of values held in registers, and 0.86 times in a 17-point stencil; a stencil of up to 9 points over global memory was limited by memory and took the same time with both.
+`acc` saves the rounding and the shift of each product: about 27 → 22.5 SASS instructions per term (nvcc 12.5, sm_89, F = 40). On an RTX 4060 Laptop GPU (`bench/bench_acc.cu` of commit 1e28970, since removed; F = 40, two runs) it took 0.77 to 0.89 times the time of `s = s + a * b` in sums of values held in registers, and 0.86 times in a 17-point stencil; a stencil of up to 9 points over global memory was limited by memory and took the same time with both.
 
 ## Shifts (`fixed_point.cuh`, included by `fxp64.cuh`)
 
