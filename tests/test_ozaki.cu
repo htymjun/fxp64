@@ -1,6 +1,6 @@
 // Checks the Tensor Core products of fxp64/ozaki: random int64 values times small integer coefficients, compared bit for bit with the
 // sums computed in int64. Covers execute (number of digits, form of the recombination, coefficients on either side), execute_sum,
-// comp_split_add, the transposed load, coefficients whose sum is not 0, both instructions (engine), and coef_ok. Returns 1 on any failure.
+// comp_split_add, the transposed load, coefficients whose sum is not 0, all forms of engine, and coef_ok. Returns 1 on any failure.
 #include <fxp64/ozaki/gemm.cuh>
 #include <cstdio>
 #include <random>
@@ -178,6 +178,109 @@ template <int CMAX> bool check_engine(Mat* in, Out* o, std::mt19937_64& rng, boo
   cudaFree(used);
   return t == 0;
 }
+// The forms on 16-bit halves (half.cuh), with the same matrices as check_engine: call it right after that. The first 7 forms are int8_half,
+// the next 6 fp16_byte with CMAX not used, the last 2 int8_half with the coefficients from from_odd. The fp16_byte forms are right only if the coefficients sum to 0
+constexpr int NH = 15;
+typedef long long OutH[NH][16][8];
+template <int CMAX> __global__ void k_half(const Mat* in, OutH* out) {
+  const Mat& M = in[blockIdx.x];
+  OutH& o = out[blockIdx.x];
+  const int lane = threadIdx.x;
+  auto cb = [&](int n, int k) { return k < 16 ? (float)M.c[n][k] : k < 22 ? 0.f : 99.f; };
+  auto cf = [&](int m, int k) { return k < 6 ? 0.f : k < 22 ? (float)M.c[m & 7][k - 6] : 99.f; };   // the last block of 8 inputs is used, too
+  auto vb = [&](int m, int k) { return Q{k < 16 ? M.v[m][k] : 0}; };
+  auto v9 = [&](int m, int k) { return Q{k < 16 ? M.v[m][k] >> 9 : 0}; };
+  auto vl = [&](int k, int n) { return Q{k < 6 ? 12345 : M.v[n][k - 6]}; };
+  auto vl9 = [&](int k, int n) { return Q{k < 6 ? 12345 : M.v[n][k - 6] >> 9}; };
+  auto run = [&]<ozaki::tc E>(std::integral_constant<ozaki::tc, E>, int f) {
+    using ozaki::side;
+    Q c[1][4];
+    { typedef ME<side::b, 16, 6, CMAX, E> G; G().execute({G::make_coef(lane, ozaki::pack2, cb)}, G::split(lane, vb), c); put<G>(o[f], c[0]); }
+    { typedef ME<side::b, 16, 5, CMAX, E> G; G().execute({G::make_coef(lane, ozaki::pack2, cb)}, G::split(lane, v9), c); put<G>(o[f + 1], c[0]); }
+    { typedef ME<side::b, 22, 6, CMAX, E> G; G().execute({G::make_coef(lane, ozaki::pack2, cb)}, G::split(lane, vb), c); put<G>(o[f + 2], c[0]); }
+    { typedef ME<side::a, 22, 6, CMAX, E> G; G().execute({G::make_coef(lane, ozaki::pack2, cf)}, G::split(lane, vl), c); put<G>(o[f + 3], c[0]); }
+    { typedef ME<side::a, 22, 5, CMAX, E> G; G().execute({G::make_coef(lane, ozaki::pack2, cf)}, G::split(lane, vl9), c); put<G>(o[f + 4], c[0]); }
+    {
+      typedef ME<side::a, 22, 6, CMAX, E> G; typedef ME<side::b, 16, 6, CMAX, E> H;
+      ozaki::execute_sum<G, H>(G::make_coef(lane, ozaki::pack2, cf), G::split(lane, vl), H::make_coef(lane, ozaki::pack2, cb), H::split(lane, vb), c[0]);
+      put<G>(o[f + 5], c[0]);
+    }
+  };
+  run(std::integral_constant<ozaki::tc, ozaki::tc::int8_half>{}, 0);
+  {  // coefficients in A with 16 inputs
+    typedef ME<ozaki::side::a, 16, 6, CMAX, ozaki::tc::int8_half> G;
+    Q c[1][4];
+    G().execute({G::make_coef(lane, 0, [&](int m, int k) { return M.c[m & 7][k]; })}, G::split(lane, [&](int k, int n) { return Q{M.v[n][k]}; }), c);
+    put<G>(o[6], c[0]);
+  }
+  run(std::integral_constant<ozaki::tc, ozaki::tc::fp16_byte>{}, 7);
+  auto odd = [&]<class G>(G, auto cc, auto v, int f) {
+    const auto a = G::make_coef(lane, 0, cc);
+    uint32_t w[G::WC1];
+    for (int i = 0; i < G::WC1; ++i) w[i] = a.w[G::WC1 + i];
+    Q c[1][4];
+    G().execute({G::from_odd(w)}, G::split(lane, v), c); put<G>(o[f], c[0]);
+  };
+  odd(ME<ozaki::side::b, 16, 6, CMAX, ozaki::tc::int8_half>{}, cb, vb, 13);
+  odd(ME<ozaki::side::a, 22, 6, CMAX, ozaki::tc::int8_half>{}, cf, vl, 14);
+}
+template <int CMAX> bool check_half(const Mat* in, bool zero) {
+  OutH* o;
+  if (cudaMallocManaged(&o, NB * sizeof(OutH))) { printf("allocation failed\n"); return false; }
+  k_half<CMAX><<<NB, 32>>>(in, o);
+  if (cudaDeviceSynchronize() != cudaSuccess) { printf("%s\n", cudaGetErrorString(cudaGetLastError())); return false; }
+  typedef unsigned long long U;
+  long bad[2] = {};
+  for (int b = 0; b < NB; ++b) for (int m = 0; m < 16; ++m) for (int n = 0; n < 8; ++n) {
+    U s = 0, s9 = 0, sa = 0, sa9 = 0;
+    for (int k = 0; k < 16; ++k) {
+      const long long v = in[b].v[m][k], a = in[b].v[n][k];
+      const U c = (U)(long long)in[b].c[n][k], ca = (U)(long long)in[b].c[m & 7][k];
+      s += (U)v * c; s9 += (U)(v >> 9) * c; sa += (U)a * ca; sa9 += (U)(a >> 9) * ca;
+    }
+    const U want[NH] = {s, s9, s, sa, sa9, sa + s, sa, s, s9, s, sa, sa9, sa + s, s, sa};
+    for (int f = 0; f < NH; ++f) bad[f >= 7 && f < 13] += (U)o[b][f][m][n] != want[f];
+  }
+  cudaFree(o);
+  printf("halves, CMAX %-5d sum %s: int8_half %ld of %d sums differ from int64", CMAX, zero ? "0  " : "any", bad[0], 9 * NB * 128);
+  if (zero) printf(", fp16_byte %ld of %d", bad[1], 6 * NB * 128);
+  printf("\n");
+  return bad[0] == 0 && (!zero || bad[1] == 0);
+}
+// fp16_byte with the coefficient sum CS and |v| up to 2^63, and at the limit max(P, N) = 3279 (values of all 0 or all 1 bits)
+template <long long CS, int D> __global__ void k_fbyte(const Mat* in, Out* out) {
+  const Mat& M = in[blockIdx.x];
+  const int lane = threadIdx.x;
+  typedef decltype(ozaki::size<16, 8, 16>() + ozaki::precision<Q>() + ozaki::coefficient<ozaki::side::b, CS>() + ozaki::digits<D>() + ozaki::composition<ozaki::sum::pair>() +
+                   ozaki::function::mm() + ozaki::level::warp() + ozaki::engine<ozaki::tc::fp16_byte>()) G;
+  Q c[1][4];
+  G().execute({G::make_coef(lane, ozaki::pack2, [&](int n, int k) { return (float)M.c[n][k]; })}, G::split(lane, [&](int m, int k) { return Q{M.v[m][k]}; }), c);
+  put<G>(out[blockIdx.x][0], c[0]);
+}
+template <long long CS, int D> bool check_fbyte(Mat* in, Out* o, std::mt19937_64& rng) {
+  for (int b = 0; b < NB; ++b) {
+    for (auto& r : in[b].v) for (int k = 0; k < 16; ++k) {
+      const int e = b % 4;                                    // e = 0, 1: every byte with a positive coefficient is 255 and the others 0, or the reverse
+      r[k] = e < 2 ? ((k < 2) == (e == 0) ? -1LL : 0LL) : (long long)rng();
+      if (D == 5) r[k] = e < 2 ? (r[k] ? (1LL << 55) - 1 : -(1LL << 55)) : r[k] >> 8;
+    }
+    for (auto& r : in[b].c) {                                 // P = 3279 or less, P - N = CS
+      const int p = CS < 0 ? 3279 + (int)CS : 3279, n = p - (int)CS;
+      for (int& x : r) x = 0;
+      r[0] = p / 2; r[1] = p - p / 2; r[2 + rng() % 7] = -(n / 2); r[9 + rng() % 7] = -(n - n / 2);
+    }
+  }
+  k_fbyte<CS, D><<<NB, 32>>>(in, o);
+  if (cudaDeviceSynchronize() != cudaSuccess) { printf("%s\n", cudaGetErrorString(cudaGetLastError())); return false; }
+  long bad = 0;
+  for (int b = 0; b < NB; ++b) for (int m = 0; m < 16; ++m) for (int n = 0; n < 8; ++n) {
+    unsigned long long s = 0;
+    for (int k = 0; k < 16; ++k) s += (unsigned long long)in[b].v[m][k] * (unsigned long long)(long long)in[b].c[n][k];
+    bad += (unsigned long long)o[b][0][m][n] != s;
+  }
+  printf("fp16_byte, %d digits, coefficient sum %-4lld max(P, N) = 3279: %ld of %d sums differ from int64\n", D + 2, CS, bad, NB * 128);
+  return bad == 0;
+}
 // Makes the coefficients sum to CS. For a large |CS| they all have the same sign, so |CS| = 601 is the limit of PairSum
 template <long long CS> bool check_sum(Mat* in, Out* o, std::mt19937_64& rng) {
   for (int b = 0; b < NB; ++b) for (auto& r : in[b].c) {
@@ -207,6 +310,7 @@ bool check_coef_ok() {
   typedef MM<side::b, 16, 6, sum::wide> W; typedef MM<side::a, 22, 6, sum::pair> P; typedef MM<side::b, 16, 6, sum::pair> Q0;
   typedef MM<side::b, 16, 6, sum::pair, 601> P6; typedef MM<side::b, 16, 6, sum::pair, 602> P7;
   typedef ME<side::b, 16, 6, 490, tc::int8> I;
+  typedef ME<side::b, 16, 6, 490, tc::int8_half> H; typedef ME<side::b, 16, 6, 2048, tc::fp16_byte> F;
   const bool r[] = {
     ozaki::coef_ok<W>(pn(2049, 2049)), !ozaki::coef_ok<W>(pn(2050, 2050)), !ozaki::coef_ok<W>(pn(3, 2)),
     ozaki::coef_ok<P>(pn(1204, 1204)), !ozaki::coef_ok<P>(pn(1205, 1205)),
@@ -214,6 +318,8 @@ bool check_coef_ok() {
     ozaki::coef_ok<P, Q0>(pn(602, 602), pn(602, 602)), !ozaki::coef_ok<P, Q0>(pn(602, 602), pn(603, 603)),
     !ozaki::coef_ok<W>([](int, int k) { return k == 0 ? 0.5 : k == 1 ? -0.5 : 0.; }),
     ozaki::coef_ok<I>(pn(980, 3)), !ozaki::coef_ok<I>(pn(982, 3)),
+    ozaki::coef_ok<H>(pn(980, 3)), !ozaki::coef_ok<H>(pn(982, 3)),
+    ozaki::coef_ok<F>(pn(3279, 3279)), !ozaki::coef_ok<F>(pn(3280, 3280)), !ozaki::coef_ok<F>(pn(3, 2)),
     !ozaki::coef_ok<W>([](int out, int k) { return out == 7 && k == 15 ? 1 : 0; })};
   int bad = 0;
   for (bool x : r) bad += !x;
@@ -258,8 +364,10 @@ int main() {
   bool ok = check_coef_ok();
   for (int f = 0; f < NF; ++f) { printf("%-20s %ld of %d sums differ from int64\n", nm[f], bad[f], NB * 128); ok &= bad[f] == 0; }
   ok &= check_sum<0>(in, o, rng); ok &= check_sum<3>(in, o, rng); ok &= check_sum<-5>(in, o, rng); ok &= check_sum<601>(in, o, rng); ok &= check_sum<-601>(in, o, rng);
-  ok &= check_engine<127>(in, o, rng, true); ok &= check_engine<2048>(in, o, rng, true);
-  ok &= check_engine<127>(in, o, rng, false); ok &= check_engine<490>(in, o, rng, false); ok &= check_engine<32639>(in, o, rng, false);
+  ok &= check_engine<127>(in, o, rng, true); ok &= check_half<127>(in, true); ok &= check_engine<2048>(in, o, rng, true); ok &= check_half<2048>(in, true);
+  ok &= check_engine<127>(in, o, rng, false); ok &= check_half<127>(in, false); ok &= check_engine<490>(in, o, rng, false); ok &= check_half<490>(in, false); ok &= check_engine<32639>(in, o, rng, false); ok &= check_half<32639>(in, false);
+  ok &= check_fbyte<0, 5>(in, o, rng); ok &= check_fbyte<0, 6>(in, o, rng); ok &= check_fbyte<3, 5>(in, o, rng); ok &= check_fbyte<-5, 6>(in, o, rng);
+  ok &= check_fbyte<601, 5>(in, o, rng); ok &= check_fbyte<-601, 6>(in, o, rng);
   printf(ok ? "PASS\n" : "FAIL\n");
   return ok ? 0 : 1;
 }

@@ -15,6 +15,8 @@ Ozaki scheme [1] の特別な場合である．値を桁に分け，桁の積を
 | なし，`tc::fp16` | HMMA | 10 bit が 5 個か 6 個 |
 | `tc::int8` | IMMA | 7 か 8 バイト |
 | `tc::by_gpu` | sm_89，sm_100，sm_120 では INT8，ほかは FP16 | 同上 |
+| `tc::int8_half` | IMMA | 16 bit の半分 4 つ．半分の 2 バイトを 1 つの命令に渡す |
+| `tc::fp16_byte` | HMMA | 8 bit の桁 7 か 8 個 |
 
 `tc::by_gpu` の選び方は命令の速さの実測によるもので，カーネル全体の計時にはよらない．
 
@@ -64,6 +66,8 @@ __global__ void k_product(const X* a, X* out) {                       // a[16][1
 
 `tc::by_gpu` では FP16 の列を満たすこと．
 
+`tc::int8_half` の条件は INT8 と同じである．ただし `digits<5>` で CMAX > 127 のときは，値の条件がない．`tc::fp16_byte` は，係数の条件が FP16 と同じ（ただし P と N はどちらの合成でも 3279 以下），値の条件が INT8 と同じである．値のバイトを K の向きに並べ，定数のバイトを Toeplitz 行列にすることは既知である [7]．どちらの形も計時していない．
+
 - `coef_ok<M>(c)`（`execute_sum` には `coef_ok<M1, M2>(c1, c2)`）は，係数の条件をホストで検査する．
 - include の前に `#define FXP64_OZAKI_CHECK` と書くと，範囲外の値があったとき，`split` が値を表示してカーネルを止める．デバッグ用である．
 
@@ -79,3 +83,4 @@ __global__ void k_product(const X* a, X* out) {                       // a[16][1
 4. A. Schwarz et al., Guaranteed DGEMM Accuracy While Using Reduced Precision Tensor Cores Through Extensions of the Ozaki Scheme, [arXiv:2511.13778](https://arxiv.org/abs/2511.13778).
 5. D. Lu, A. Maeder, M. Luisier, A. N. Ziogas, EmuGEMM: Fused Tensor Core Kernels for Precision Emulation in Matrix Multiplication, [arXiv:2606.25453](https://arxiv.org/abs/2606.25453).
 6. S. Jayashankar et al., Celeritas: Architecture-Aware FHE Kernel Generation Across Diverse GPUs, [arXiv:2612.06132](https://arxiv.org/abs/2612.06132).
+7. J. Tong et al., CROSS: Leveraging ASIC AI Chips for Homomorphic Encryption, [arXiv:2501.07047](https://arxiv.org/abs/2501.07047).
